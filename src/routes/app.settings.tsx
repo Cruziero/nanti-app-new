@@ -61,6 +61,7 @@ import {
   CALENDAR_LAUNCH_ENABLED,
   PUSH_LAUNCH_ENABLED,
   WHATSAPP_LAUNCH_ENABLED,
+  EMAIL_LAUNCH_ENABLED,
 } from "@/lib/nanti-flags";
 import {
   deleteMyNantiAccount,
@@ -93,6 +94,7 @@ const channelOpts: { id: ReminderChannel; label: string }[] = [
     : []),
   { id: "in_app", label: "In-app" },
   ...(WHATSAPP_LAUNCH_ENABLED ? [{ id: "whatsapp" as ReminderChannel, label: "WhatsApp" }] : []),
+  ...(EMAIL_LAUNCH_ENABLED ? [{ id: "email" as ReminderChannel, label: "Email" }] : []),
 ];
 
 type WhatsAppLinkState = {

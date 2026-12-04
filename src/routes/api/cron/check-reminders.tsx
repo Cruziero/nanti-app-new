@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { createClient } from "@supabase/supabase-js";
+import { sendEmailNotification } from "@/lib/nanti-email.server";
 
 const WHATSAPP_LAUNCH_ENABLED = true;
 
@@ -151,6 +152,15 @@ export const Route = createFileRoute("/api/cron/check-reminders")({
               attempted++;
               sent += await sendWhatsAppNotification(supabase, row.user_id, body);
             }
+            // The briefing window spans two 5-minute scheduler runs; email only on the first.
+            if (channels.includes("email") && isFirstBriefingRun(settings, now)) {
+              attempted++;
+              sent += await sendEmailNotification(supabase, row.user_id, {
+                subject: "Your NANTI briefing",
+                body,
+                path: "/app/today",
+              });
+            }
             if (sent > 0) {
               briefingsSent++;
               processed++;
@@ -225,6 +235,14 @@ export const Route = createFileRoute("/api/cron/check-reminders")({
                 `${title}: ${reminderBody}`,
               );
             }
+            if (channels.includes("email")) {
+              attempted++;
+              sent += await sendEmailNotification(supabase, task.user_id, {
+                subject: `${title}: ${task.title}`,
+                body: reminderBody,
+                path: "/app/today",
+              });
+            }
 
             if (sent > 0) {
               await supabase
@@ -272,6 +290,14 @@ export const Route = createFileRoute("/api/cron/check-reminders")({
             if (WHATSAPP_LAUNCH_ENABLED && channels.includes("whatsapp")) {
               attempted++;
               sent += await sendWhatsAppNotification(supabase, waiting.user_id, body);
+            }
+            if (channels.includes("email")) {
+              attempted++;
+              sent += await sendEmailNotification(supabase, waiting.user_id, {
+                subject: "Waktunya follow up",
+                body,
+                path: "/app/waiting",
+              });
             }
 
             if (sent > 0) {
@@ -392,6 +418,14 @@ function isBriefingWindow(settings: Record<string, unknown>, now: Date) {
   const current = jakartaMinutes(now);
   const delta = current - target;
   return delta >= 0 && delta < 10;
+}
+
+function isFirstBriefingRun(settings: Record<string, unknown>, now: Date) {
+  const briefingTime = settings["briefingTime"];
+  const value = typeof briefingTime === "string" ? briefingTime : "08:00";
+  const [h, m] = value.split(":").map(Number);
+  const delta = jakartaMinutes(now) - ((h || 0) * 60 + (m || 0));
+  return delta >= 0 && delta < 5;
 }
 
 function isQuietHours(settings: Record<string, unknown>, now: Date) {
