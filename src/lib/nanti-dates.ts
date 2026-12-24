@@ -170,6 +170,9 @@ function parseTime(text: string): string | null {
     return normalize(labelled[1]!, labelled[2], labelled[3] ?? leadingPeriod);
   }
 
+  const adjacentPeriod = (match: RegExpExecArray, suffix?: string) =>
+    suffix ?? /\b(pagi|siang|sore|malam)\s+(?:(?:jam|pukul)\s+)?$/i.exec(text.slice(0, match.index))?.[1];
+
   // Indonesian "setengah tiga" = half to three = 02:30 (also word numbers: "setengah tujuh")
   const setengah =
     /\bsetengah\s+(\d{1,2}|dua belas|sebelas|sepuluh|sembilan|delapan|tujuh|enam|lima|empat|tiga|dua|satu)(?:\s*(pagi|siang|sore|malam|am|pm))?\b/i.exec(
@@ -178,12 +181,16 @@ function parseTime(text: string): string | null {
   if (setengah) {
     const raw = setengah[1]!.toLowerCase();
     const hour = /^\d+$/.test(raw) ? parseInt(raw, 10) : SETENGAH_WORD_NUMBERS[raw];
-    if (hour != null) return normalize(String(hour - 1), "30", setengah[2]);
+    if (hour != null) {
+      const period = adjacentPeriod(setengah, setengah[2])?.toLowerCase();
+      const previousHour = hour === 1 && (period === "siang" || period === "pm") ? 12 : hour - 1;
+      return normalize(String(previousHour), "30", period);
+    }
   }
 
   const clock =
-    /\b(\d{1,2})[.:](\d{2})(?:\s*(am|pm))?\b/i.exec(text);
-  if (clock) return normalize(clock[1]!, clock[2], clock[3]);
+    /\b(\d{1,2})[.:](\d{2})(?:\s*(pagi|siang|sore|malam|am|pm))?\b/i.exec(text);
+  if (clock) return normalize(clock[1]!, clock[2], adjacentPeriod(clock, clock[3]));
 
   // English meridiem without "jam": "2 pm", "10am", "at 3PM".
   // Runs after the clock rule and ignores digits glued to ":"/"." so the minutes
