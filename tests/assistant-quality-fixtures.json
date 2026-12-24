@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "total": 190,
+  "total": 200,
   "normalize": [
     {
       "id": "norm-01",
@@ -523,6 +523,66 @@
       "id": "date-65",
       "input": "abis maghrib jam 7 telpon bu ratna",
       "time": "19:00"
+    },
+    {
+      "id": "date-66",
+      "input": "besok sore setengah lima",
+      "dateOffset": 1,
+      "time": "16:30"
+    },
+    {
+      "id": "date-67",
+      "input": "besok setengah satu siang",
+      "dateOffset": 1,
+      "time": "12:30"
+    },
+    {
+      "id": "date-68",
+      "input": "besok malam setengah delapan",
+      "dateOffset": 1,
+      "time": "19:30"
+    },
+    {
+      "id": "date-69",
+      "input": "besok sore setengah 6 pagi",
+      "dateOffset": 1,
+      "time": "05:30"
+    },
+    {
+      "id": "date-70",
+      "input": "besok 4.30 sore",
+      "dateOffset": 1,
+      "time": "16:30"
+    },
+    {
+      "id": "date-71",
+      "input": "besok sore 4:15",
+      "dateOffset": 1,
+      "time": "16:15"
+    },
+    {
+      "id": "date-72",
+      "input": "besok 7:05 malam",
+      "dateOffset": 1,
+      "time": "19:05"
+    },
+    {
+      "id": "date-73",
+      "input": "besok 12.15 malam",
+      "dateOffset": 1,
+      "time": "00:15"
+    },
+    {
+      "id": "date-74",
+      "input": "besok 11:15 siang",
+      "dateOffset": 1,
+      "time": "11:15"
+    },
+    {
+      "id": "date-75",
+      "input": "besok 4:30 pm",
+      "dateOffset": 1,
+      "time": "16:30"
     }
   ],
   "fallbackTask": [
