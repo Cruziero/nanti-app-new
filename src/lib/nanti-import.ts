@@ -243,6 +243,9 @@ export function draftToItem(
 }
 
 
+const negatedObligation =
+  /\b(?:tidak|tak|belum|enggak|engga|nggak|ngga|gak|ga|gk)\s+(?:lagi\s+)?(?:harus|perlu|mesti|wajib)\b(?:\s+(?:ingatkan|remind|need\s+to|have\s+to|must)\b)?/gi;
+
 /**
  * Best-effort local fallback when AI extraction is unavailable.
  * Only creates a draft for explicit self-actions / reminders to avoid turning casual chat into tasks.
@@ -260,9 +263,10 @@ export function chatMessageToFallbackItem(
   }
 
   const parsed = parseSmartDate(normalized);
+  const obligationText = lower.replace(negatedObligation, " ");
   const explicitObligation =
     /\b(harus|perlu|mesti|wajib|jangan\s+lupa|tolong\s+ingat|tolong\s+ingetin|ingatkan|remind|need\s+to|have\s+to|must)\b/i.test(
-      lower,
+      obligationText,
     );
   const futureIntent =
     /\b(?:(?:saya|aku|gue|gw)\s+(?:mau|akan)|i\s+will|i'll|i\s+am\s+going\s+to|i'm\s+going\s+to)\b/i.test(lower) &&
@@ -372,16 +376,12 @@ export function chatMessageToFallbackItems(
     const secondTime = multi.secondTime.trim();
     const secondAction = multi.secondAction.trim();
 
-    const first = chatMessageToFallbackItem(
-      `saya harus ${firstAction} ${sharedDate} jam ${firstTime}`,
-      ctx,
-    );
-    const second = chatMessageToFallbackItem(
-      `saya harus ${secondAction} ${sharedDate} jam ${secondTime}`,
-      ctx,
-    );
+    const parseAction = (action: string, time: string) => {
+      const prefix = action.search(negatedObligation) === 0 ? "" : "saya harus ";
+      return chatMessageToFallbackItem(`${prefix}${action} ${sharedDate} jam ${time}`, ctx);
+    };
 
-    return [first, second]
+    return [parseAction(firstAction, firstTime), parseAction(secondAction, secondTime)]
       .filter((item): item is Item => Boolean(item))
       .map((item) => ({
         ...item,
