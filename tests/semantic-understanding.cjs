@@ -258,6 +258,45 @@ const leadingTime = importer.chatMessageToFallbackItem(
 assert.equal(leadingTime.title, "Ketemu mas dimas di cikini");
 assert.equal(leadingTime.personName, "mas dimas");
 
+{
+  const ctx = { people: [], projects: [] };
+  for (const message of [
+    "gw nggak perlu kirim invoice besok jam 9",
+    "aku ga harus datang besok",
+    "saya tidak lagi wajib ikut meeting besok",
+    "gak perlu remind aku besok pagi",
+    "gue belum perlu bayar DP besok",
+    "aku gk mesti follow up besok",
+  ]) {
+    assert.equal(importer.chatMessageToFallbackItem(message, ctx), null, message);
+    assert.equal(importer.chatMessageToFallbackItems(message, ctx).length, 0, message);
+  }
+
+  for (const message of [
+    "gw perlu kirim invoice besok jam 9",
+    "jangan lupa bayar DP besok",
+    "kalau tidak hujan saya harus datang besok",
+    "saya harus cek apakah perlu ikut meeting besok",
+  ]) {
+    assert.equal(importer.chatMessageToFallbackItems(message, ctx).length, 1, message);
+  }
+
+  const mixed = importer.chatMessageToFallbackItems(
+    "besok gak perlu kirim invoice jam 9 dan jam 11 telepon vendor",
+    ctx,
+  );
+  assert.equal(mixed.length, 1);
+  assert.equal(mixed[0].time, "11:00");
+  assert.match(mixed[0].title, /telepon vendor/i);
+
+  const reversed = importer.chatMessageToFallbackItems(
+    "besok telepon vendor jam 9 dan jam 11 nggak perlu kirim invoice",
+    ctx,
+  );
+  assert.equal(reversed.length, 1);
+  assert.equal(reversed[0].time, "09:00");
+}
+
 console.log(
   "PASS: typo/slang normalization, semantic extraction, teaching detection, people/place disambiguation and reminder strategy.",
 );
