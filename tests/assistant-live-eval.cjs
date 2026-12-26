@@ -38,13 +38,7 @@ function loadTs(filename) {
   return module.exports;
 }
 
-const ai = loadTs(path.join(root, "src/lib/nanti-ai.server.ts"));
-const language = loadTs(path.join(root, "src/lib/nanti-language.ts"));
-
-if (!process.env.GEMINI_API_KEY) {
-  console.error("Live eval requires GEMINI_API_KEY.");
-  process.exit(2);
-}
+const { parseSmartDate } = loadTs(path.join(root, "src/lib/nanti-dates.ts"));
 
 const minScore = Number(process.env.NANTI_LIVE_EVAL_MIN_SCORE || 0.9);
 const maxConcurrency = Math.max(
@@ -54,6 +48,37 @@ const maxConcurrency = Math.max(
 
 function includesCI(value, expected) {
   return String(value || "").toLowerCase().includes(String(expected || "").toLowerCase());
+}
+
+function owner(value) {
+  if (typeof value !== "string") return null;
+  const name = value.trim().toLowerCase().replace(/\s+/g, " ");
+  return /^(user|saya|aku|gue|gw|me|pengguna)$/.test(name) ? "user" : name;
+}
+
+function clock(value) {
+  if (typeof value !== "string") return null;
+  const match = /^(?:jam\s+)?([01]?\d|2[0-3])[:.]([0-5]\d)(?:\s*WIB)?$/i.exec(value.trim());
+  return match ? match[1].padStart(2, "0") + ":" + match[2] : null;
+}
+
+function scoreSchedule(item, exp, errors) {
+  const text = item?.when?.trim() || "";
+  const parsed = text ? parseSmartDate(text) : null;
+  const explicitDate = /\b(?:\d{4}-\d\d-\d\d|\d{1,2}\s+[a-z]+\s+\d{4})\b/i.test(text)
+    ? parsed?.date
+    : null;
+  const date = item?.whenParsed?.trim() || explicitDate;
+  const fallbackTime = item?.whenParsed ? null : parsed?.time;
+  const time = item?.dueTime != null ? clock(item.dueTime) : fallbackTime;
+  const clocks = text.match(/\b\d{1,2}[:.]\d{2}\b/g) || [];
+  if (exp.whenParsed && (date !== exp.whenParsed || (explicitDate && explicitDate !== exp.whenParsed))) {
+    errors.push("expected date " + exp.whenParsed + ", got " + date + " (" + text + ")");
+  }
+  if (exp.dueTime && (time !== exp.dueTime || clocks.length > 1 || (parsed?.time && parsed.time !== exp.dueTime) ||
+      /\b(?:WITA|WIT|UTC|GMT)\b/i.test(text))) {
+    errors.push("expected WIB time " + exp.dueTime + ", got " + time + " (" + text + ")");
+  }
 }
 
 function scoreResult(fixture, result) {
@@ -84,11 +109,14 @@ function scoreResult(fixture, result) {
       `entity type expected ${exp.entityType}, got ${result.learningEntityType}`,
     );
   }
-  if (exp.minItems != null && (result.items?.length || 0) < exp.minItems) {
-    errors.push(
-      `expected at least ${exp.minItems} created item(s), got ${result.items?.length || 0}`,
-    );
+  const first = result.items?.[0];
+  if (exp.exactItems != null && (!Array.isArray(result.items) || result.items.length !== exp.exactItems)) {
+    errors.push("expected exactly " + exp.exactItems + " item(s), got " + (result.items?.length ?? "missing"));
   }
+  if (exp.who && owner(first?.who) !== owner(exp.who)) {
+    errors.push("expected owner " + exp.who + ", got " + first?.who);
+  }
+  if (exp.whenParsed || exp.dueTime) scoreSchedule(first, exp, errors);
   if (exp.kind && result.items?.[0]?.kind !== exp.kind) {
     errors.push(
       `first created item kind expected ${exp.kind}, got ${result.items?.[0]?.kind}`,
@@ -107,6 +135,8 @@ function scoreResult(fixture, result) {
 }
 
 async function evaluate(fixture) {
+  const ai = loadTs(path.join(root, "src/lib/nanti-ai.server.ts"));
+  const language = loadTs(path.join(root, "src/lib/nanti-language.ts"));
   const normalized =
     fixture.normalized || language.normalizeCasualIndonesian(fixture.message);
   const result = await ai.runAssistantTurn({
@@ -134,6 +164,8 @@ async function evaluate(fixture) {
         kind: item.kind,
         who: item.who,
         when: item.when,
+        whenParsed: item.whenParsed,
+        dueTime: item.dueTime,
         where: item.where,
       })),
       reply: result.reply,
@@ -174,7 +206,14 @@ async function runPool(items, concurrency) {
   return results;
 }
 
-(async () => {
+module.exports = { scoreResult };
+
+async function main() {
+  if (!process.env.GEMINI_API_KEY) {
+    console.error("Live eval requires GEMINI_API_KEY.");
+    process.exitCode = 2;
+    return;
+  }
   const startedAt = new Date().toISOString();
   console.log(
     `Running ${fixtures.length} live NANTI assistant evals with concurrency ${maxConcurrency}...`,
@@ -233,4 +272,6 @@ async function runPool(items, concurrency) {
   } else {
     console.log("\nPASS: live assistant behavior benchmark met the quality bar.");
   }
-})();
+}
+
+if (require.main === module) main();
