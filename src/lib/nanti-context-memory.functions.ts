@@ -81,7 +81,7 @@ export const recordEntityAlias = createServerFn({ method: "POST" })
       entity_id: z.string().uuid().optional().nullable(),
       canonical_name: z.string().min(1).max(500),
       alias_text: z.string().min(1).max(1000),
-      metadata: z.record(z.unknown()).optional().default({}),
+      metadata: z.record(z.string(), z.unknown()).optional().default({}),
       confidence: z.number().min(0).max(1).optional().default(0.78),
       source: z.string().max(200).optional().nullable(),
     }).parse(data),

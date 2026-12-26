@@ -12,7 +12,7 @@
     "format": "prettier --write .",
     "test:semantic": "node tests/semantic-understanding.cjs",
     "test:assistant-quality": "node tests/assistant-quality.cjs",
-    "test:quality": "npm run test:semantic && npm run test:assistant-quality && npm run test:live-eval-config",
+    "test:quality": "npm run test:semantic && npm run test:assistant-quality && npm run test:live-eval-config && node --test tests/validator-compat.cjs",
     "eval:assistant-live": "node tests/assistant-live-eval.cjs",
     "test:live-eval-config": "node --check tests/assistant-live-eval.cjs && node -e \"const f=require('./tests/assistant-live-eval-fixtures.json'); if(f.total!==66||f.fixtures.length!==66) process.exit(1); console.log('PASS: 66 live-eval fixtures configured.')\"",
     "test:ai-transport": "node --test tests/ai-transport.cjs",
@@ -77,7 +77,7 @@
     "vite-tsconfig-paths": "^6.0.2",
     "web-push": "^3.6.7",
     "ws": "^8.21.3",
-    "zod": "^3.24.2"
+    "zod": "^4.6.6"
   },
   "devDependencies": {
     "@eslint/js": "^9.32.0",
