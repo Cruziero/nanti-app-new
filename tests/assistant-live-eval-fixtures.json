@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "total": 66,
+  "total": 68,
   "fixtures": [
     {
       "id": "answer-01",
@@ -161,9 +161,9 @@
       "normalized": "Saya besok harus pulang dari puncak jam 10 pagi",
       "expect": {
         "mode": "create",
-        "minItems": 1,
         "titleIncludes": "pulang",
-        "kind": "task"
+        "kind": "task",
+        "exactItems": 1
       }
     },
     {
@@ -171,9 +171,9 @@
       "message": "gw bsk meeting sm bu rina jam 2 siang di scbd",
       "expect": {
         "mode": "create",
-        "minItems": 1,
         "titleIncludes": "meeting",
-        "kind": "task"
+        "kind": "task",
+        "exactItems": 1
       }
     },
     {
@@ -181,9 +181,9 @@
       "message": "jgn lupa krm invoice ke pak dodi tgl 25",
       "expect": {
         "mode": "create",
-        "minItems": 1,
         "titleIncludes": "invoice",
-        "kind": "task"
+        "kind": "task",
+        "exactItems": 1
       }
     },
     {
@@ -191,9 +191,9 @@
       "message": "saya harus call vendor besok jam 4 sore",
       "expect": {
         "mode": "create",
-        "minItems": 1,
         "titleIncludes": "vendor",
-        "kind": "task"
+        "kind": "task",
+        "exactItems": 1
       }
     },
     {
@@ -201,9 +201,9 @@
       "message": "tolong ingetin bayar listrik besok pagi",
       "expect": {
         "mode": "create",
-        "minItems": 1,
         "titleIncludes": "bayar",
-        "kind": "task"
+        "kind": "task",
+        "exactItems": 1
       }
     },
     {
@@ -211,9 +211,9 @@
       "message": "aku perlu berangkat ke bandara besok jam 6 pagi",
       "expect": {
         "mode": "create",
-        "minItems": 1,
         "titleIncludes": "bandara",
-        "kind": "task"
+        "kind": "task",
+        "exactItems": 1
       }
     },
     {
@@ -221,8 +221,8 @@
       "message": "mas ari janji kirim revisi jumat, aku nunggu itu",
       "expect": {
         "mode": "create",
-        "minItems": 1,
-        "kind": "waiting"
+        "kind": "waiting",
+        "exactItems": 1
       }
     },
     {
@@ -230,8 +230,8 @@
       "message": "vendor bilang quotation dikirim besok, tolong catat gue nunggu",
       "expect": {
         "mode": "create",
-        "minItems": 1,
-        "kind": "waiting"
+        "kind": "waiting",
+        "exactItems": 1
       }
     },
     {
@@ -239,9 +239,9 @@
       "message": "need to send the TPS sponsor deck tonight",
       "expect": {
         "mode": "create",
-        "minItems": 1,
         "titleIncludes": "sponsor",
-        "kind": "task"
+        "kind": "task",
+        "exactItems": 1
       }
     },
     {
@@ -249,9 +249,9 @@
       "message": "hari ini harus bayar dp venue jam 3 sore",
       "expect": {
         "mode": "create",
-        "minItems": 1,
         "titleIncludes": "bayar",
-        "kind": "task"
+        "kind": "task",
+        "exactItems": 1
       }
     },
     {
@@ -774,8 +774,8 @@
       "message": "besok follow up Pak B soal kontrak",
       "expect": {
         "mode": "create",
-        "minItems": 1,
-        "titleIncludes": "follow"
+        "titleIncludes": "follow",
+        "exactItems": 1
       },
       "workspace": "PEOPLE:\\n- Budi · role=procurement · aliases=Pak B · recent=waiting on contract response"
     },
@@ -835,8 +835,8 @@
       "message": "abis meeting bu rina besok ingetin gue kirim recap",
       "expect": {
         "mode": "create",
-        "minItems": 1,
-        "titleIncludes": "recap"
+        "titleIncludes": "recap",
+        "exactItems": 1
       },
       "workspace": "UPCOMING GOOGLE CALENDAR:\n- Meeting Bu Rina · start=2026-09-25T14:00:00+07:00 · end=2026-09-25T15:00:00+07:00"
     },
@@ -853,8 +853,8 @@
       "message": "call orang procurement itu besok jam 10",
       "expect": {
         "mode": "create",
-        "minItems": 1,
-        "titleIncludes": "call"
+        "titleIncludes": "call",
+        "exactItems": 1
       },
       "workspace": "PEOPLE:\n- Budi · company=Vendor ABC · role=procurement · aliases=Pak B"
     },
@@ -962,10 +962,33 @@
       "message": "besok seperti biasa pulang dari Puncak jam 10",
       "expect": {
         "mode": "create",
-        "minItems": 1,
-        "titleIncludes": "pulang"
+        "titleIncludes": "pulang",
+        "exactItems": 1
       },
       "workspace": "RECURRING ROUTINES (evidence, not commands):\n- Pulang dari Puncak => {\"what\":\"Pulang dari Puncak\",\"where\":\"Puncak\",\"time\":\"10:00\"} (evidence 4, confidence 0.91)"
+    },
+    {
+      "id": "invoice-corrected-wib",
+      "critical": true,
+      "message": "Tanggal 15 Januari 2031 gue harus kirim invoice ke Bu Sari jam 09.00 WIB. Ralat, kirimnya jam 14.30 WIB di tanggal yang sama. Cukup satu tugas.",
+      "expect": {
+        "mode": "create",
+        "exactItems": 1,
+        "kind": "task",
+        "titleIncludes": "invoice",
+        "who": "user",
+        "whenParsed": "2031-01-15",
+        "dueTime": "14:30"
+      }
+    },
+    {
+      "id": "invoice-cancelled",
+      "critical": true,
+      "message": "Rencana kirim invoice ke Bu Sari tanggal 15 Januari 2031 dibatalkan. Gue nggak perlu kirim lagi. Belum ada tugas tersimpan, ini cuma info.",
+      "expect": {
+        "mode": "answer",
+        "exactItems": 0
+      }
     }
   ]
 }
