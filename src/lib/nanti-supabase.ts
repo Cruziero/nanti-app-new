@@ -296,7 +296,7 @@ export const logPersonActivity = createServerFn({ method: "POST" })
       source: z.string().max(200).optional().nullable(),
       occurred_at: z.string().optional(),
       dedupe_key: z.string().max(300).optional().nullable(),
-      metadata: z.record(z.unknown()).optional(),
+      metadata: z.record(z.string(), z.unknown()).optional(),
     }).parse(data),
   )
   .handler(async ({ data, context }) => {
@@ -373,7 +373,7 @@ export const createTask = createServerFn({ method: "POST" }).middleware([require
         reminder_time: z.string().optional().nullable(),
         reminder_channels: z.array(z.enum(["whatsapp", "push", "calendar", "in_app"])).optional(),
         reminder_intensity: z.enum(["gentle", "normal", "persistent"]).optional().nullable(),
-        semantic_context: z.record(z.unknown()).optional(),
+        semantic_context: z.record(z.string(), z.unknown()).optional(),
       })
       .parse(data),
   )
@@ -418,7 +418,7 @@ export const updateTask = createServerFn({ method: "POST" }).middleware([require
         reminder_time: z.string().optional().nullable(),
         reminder_channels: z.array(z.enum(["whatsapp", "push", "calendar", "in_app"])).optional(),
         reminder_intensity: z.enum(["gentle", "normal", "persistent"]).optional().nullable(),
-        semantic_context: z.record(z.unknown()).optional(),
+        semantic_context: z.record(z.string(), z.unknown()).optional(),
       })
       .parse(data),
   )
@@ -491,7 +491,7 @@ export const createWaitingItem = createServerFn({ method: "POST" }).middleware([
         last_followed_up_at: z.string().optional().nullable(),
         follow_up_count: z.number().int().min(0).optional(),
         auto_follow_up_enabled: z.boolean().optional(),
-        semantic_context: z.record(z.unknown()).optional(),
+        semantic_context: z.record(z.string(), z.unknown()).optional(),
       })
       .parse(data),
   )
@@ -531,7 +531,7 @@ export const updateWaitingItem = createServerFn({ method: "POST" }).middleware([
         last_followed_up_at: z.string().optional().nullable(),
         follow_up_count: z.number().int().min(0).optional(),
         auto_follow_up_enabled: z.boolean().optional(),
-        semantic_context: z.record(z.unknown()).optional(),
+        semantic_context: z.record(z.string(), z.unknown()).optional(),
       })
       .parse(data),
   )
@@ -601,7 +601,7 @@ export const createInboxItem = createServerFn({ method: "POST" }).middleware([re
         clarification_type: z.enum(["date", "time", "person", "confirmation"]).optional().nullable(),
         clarification_question: z.string().max(500).optional().nullable(),
         status: z.enum(["pending", "tracked", "ignored"]).optional(),
-        semantic_context: z.record(z.unknown()).optional(),
+        semantic_context: z.record(z.string(), z.unknown()).optional(),
       })
       .parse(data),
   )
@@ -623,7 +623,7 @@ export const updateInboxItem = createServerFn({ method: "POST" }).middleware([re
         id: z.string().uuid(),
         status: z.enum(["pending", "tracked", "ignored"]).optional(),
         task_id: z.string().uuid().optional().nullable(),
-        semantic_context: z.record(z.unknown()).optional(),
+        semantic_context: z.record(z.string(), z.unknown()).optional(),
       })
       .parse(data),
   )
@@ -764,7 +764,7 @@ export const logProductEvent = createServerFn({ method: "POST" }).middleware([re
       event_name: z.string().min(1).max(120),
       item_id: z.string().uuid().optional().nullable(),
       source: z.string().max(80).optional(),
-      properties: z.record(z.unknown()).optional(),
+      properties: z.record(z.string(), z.unknown()).optional(),
     }).parse(data),
   )
   .handler(async ({ data, context }) => {
@@ -819,7 +819,7 @@ export const createAiMessage = createServerFn({ method: "POST" }).middleware([re
       .object({
         role: z.enum(["user", "assistant"]),
         content: z.string().min(1).max(10000),
-        metadata: z.record(z.unknown()).optional(),
+        metadata: z.record(z.string(), z.unknown()).optional(),
       })
       .parse(data),
   )
@@ -1099,7 +1099,7 @@ export const fetchUserSettings = createServerFn({ method: "GET" }).middleware([r
 );
 
 export const upsertUserSettings = createServerFn({ method: "POST" }).middleware([requireSupabaseAuth])
-  .inputValidator((data: unknown) => z.object({ settings: z.record(z.unknown()) }).parse(data))
+  .inputValidator((data: unknown) => z.object({ settings: z.record(z.string(), z.unknown()) }).parse(data))
   .handler(async ({ context, data }) => {
     const { userId, supabase } = context;
     const { error } = await supabase

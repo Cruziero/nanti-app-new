@@ -231,7 +231,7 @@ export const createNotification = createServerFn({ method: "POST" }).middleware(
         channel: z.enum(["whatsapp", "push", "calendar", "in_app"]),
         scheduled_at: z.string(),
         item_id: z.string().uuid().optional(),
-        metadata: z.record(z.unknown()).optional(),
+        metadata: z.record(z.string(), z.unknown()).optional(),
       })
       .parse(data),
   )
@@ -427,7 +427,7 @@ export const upsertDailyBriefing = createServerFn({ method: "POST" }).middleware
     z
       .object({
         date: z.string(),
-        briefing: z.record(z.unknown()),
+        briefing: z.record(z.string(), z.unknown()),
       })
       .parse(data),
   )

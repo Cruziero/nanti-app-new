@@ -32,7 +32,7 @@ const memoryInput = z.object({
   memory_type: z.enum(languageMemoryTypes),
   pattern_key: z.string().min(1).max(500),
   pattern_text: z.string().min(1).max(1000),
-  learned_value: z.record(z.unknown()).default({}),
+  learned_value: z.record(z.string(), z.unknown()).default({}),
   example_text: z.string().max(3000).optional().nullable(),
   source_item_id: z.string().uuid().optional().nullable(),
   confidence: z.number().min(0).max(1).optional().default(0.72),
