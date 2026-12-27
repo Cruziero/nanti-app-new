@@ -1,3 +1,4 @@
+import { invoiceFromPaste } from "@/lib/nanti-delegation";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 import { toast } from "sonner";
@@ -116,6 +117,16 @@ function ImportPage() {
 
   const analyzeText = (value: string, type: SourceType) =>
     run(async () => {
+      const invoice = invoiceFromPaste(value);
+      if (invoice) {
+        const matches = people.filter((p) => p.name.toLowerCase() === invoice.person?.toLowerCase());
+        if (matches.length > 1) {
+          toast.error("Ada beberapa kontak dengan nama yang sama. Tulis nama lengkap vendor.");
+          return;
+        }
+        apply({ summary: invoice.title, context: [], projects: [], items: [invoice] }, type);
+        return;
+      }
       const res = await analyzeConversation({ data: { text: value } });
       apply(res, type);
     });
@@ -339,6 +350,7 @@ function ImportPage() {
                           ? ` · ${clarified.dueOffsetDays === 0 ? "Today" : clarified.dueOffsetDays === 1 ? "Tomorrow" : `${clarified.dueOffsetDays} days`}`
                           : ""}
                       </p>
+                      {d.invoiceCheckAt && <p className="text-sm">Cek invoice · {d.when}</p>}
                       {d.quote && (
                         <p className="mt-2 border-l-2 border-border pl-2.5 text-[12.5px] italic text-muted-foreground">
                           "{d.quote}"

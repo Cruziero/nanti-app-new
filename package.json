@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "lint": "eslint .",
     "format": "prettier --write .",
-    "test:semantic": "node tests/semantic-understanding.cjs",
+    "test:semantic": "node tests/semantic-understanding.cjs && node --test tests/invoice-review.cjs",
     "test:assistant-quality": "node tests/assistant-quality.cjs",
     "test:quality": "npm run test:semantic && npm run test:assistant-quality && npm run test:live-eval-config && node --test tests/validator-compat.cjs",
     "eval:assistant-live": "node tests/assistant-live-eval.cjs",
@@ -80,6 +80,7 @@
     "zod": "^4.6.6"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "0.6.4",
     "@eslint/js": "^9.32.0",
     "@lovable.dev/vite-tanstack-config": "2.13.1",
     "@types/node": "^22.16.5",

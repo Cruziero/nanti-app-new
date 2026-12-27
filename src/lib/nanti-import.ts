@@ -8,7 +8,9 @@ import {
   normalizeCasualIndonesian,
 } from "./nanti-language";
 
-export type Draft = ExtractedItem;
+import { invoiceWorkflow } from "./nanti-delegation";
+
+export type Draft = ExtractedItem & { invoiceCheckAt?: string };
 
 function defaultReminderTime(due?: string, time?: string, offsetMinutes?: number | null) {
   if (!due) return undefined;
@@ -139,7 +141,9 @@ export function draftToItem(
 ): Item {
   const relatedPersonName =
     draft.person || (draft.who && draft.who !== "user" ? draft.who : null);
-  const person = matchPerson(ctx.people, relatedPersonName);
+  const person = draft.invoiceCheckAt
+    ? ctx.people.find((p) => p.name.toLowerCase() === relatedPersonName?.toLowerCase())
+    : matchPerson(ctx.people, relatedPersonName);
   const project = matchProject(ctx.projects, draft.project);
 
   // Determine due date from structured fields
@@ -170,6 +174,7 @@ export function draftToItem(
     draft.kind !== "waiting" &&
     Boolean(reminderPlan?.shouldRemind || due || draft.reminderRequired);
   const semanticContext = {
+    ...(draft.invoiceCheckAt ? { workflow: invoiceWorkflow, promisedAt: draft.invoiceCheckAt } : {}),
     normalizedText: draft.normalizedText,
     what: draft.what || draft.action || draft.title,
     who: draft.who || (draft.person ? draft.person : "user"),
@@ -223,7 +228,7 @@ export function draftToItem(
     reminderIntensity: "normal",
     ...(draft.kind === "waiting"
       ? {
-          followUpAt: new Date(Date.now() + 2 * 86400000).toISOString(),
+          followUpAt: draft.invoiceCheckAt ?? new Date(Date.now() + 2 * 86400000).toISOString(),
           followUpCount: 0,
           autoFollowUpEnabled: true,
         }

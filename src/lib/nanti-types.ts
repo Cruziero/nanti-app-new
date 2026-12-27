@@ -49,6 +49,8 @@ export interface SemanticReminderPlan {
 }
 
 export interface SemanticContext {
+  workflow?: string;
+  promisedAt?: string;
   normalizedText?: string;
   what?: string;
   who?: string;
@@ -95,6 +97,7 @@ export interface Item {
   reminderCount?: number;
   // Waiting/follow-up automation
   followUpAt?: string | undefined;
+  pendingInvoice?: { text: string; at: string; version: string } | undefined;
   lastFollowedUpAt?: string | undefined;
   followUpCount?: number;
   autoFollowUpEnabled?: boolean;
