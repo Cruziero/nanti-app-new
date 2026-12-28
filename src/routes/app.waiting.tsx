@@ -1,3 +1,4 @@
+import { invoiceWorkflow, wibInstant, wibLocal } from "@/lib/nanti-delegation";
 import { createFileRoute } from "@tanstack/react-router";
 import { toast } from "sonner";
 import { TriangleAlert as AlertTriangle, Hourglass } from "lucide-react";
@@ -17,7 +18,7 @@ export const Route = createFileRoute("/app/waiting")({
 });
 
 function WaitingPage() {
-  const { items, personOf, complete, markWaitingFollowedUp } = useNanti();
+  const { items, personOf, complete, editItem, markWaitingFollowedUp } = useNanti();
   const openDetail = useItemDetail();
   const list = openItems(items)
     .filter((i) => i.kind === "waiting")
@@ -30,10 +31,11 @@ function WaitingPage() {
       {list.length === 0 ? (
         <EmptyState title="No one is keeping you waiting." hint="Everyone has replied to you." />
       ) : (
-        <Section count={list.length}>
+        <Section title="Menunggu balasan" count={list.length}>
           {list.map((item) => {
             const person = personOf(item.personId);
             const days = waitingDays(item);
+            const invoice = item.semanticContext?.workflow === invoiceWorkflow;
             const stale = days >= 4;
             const followUpDue = item.followUpAt
               ? new Date(item.followUpAt).getTime() <= Date.now()
@@ -52,11 +54,40 @@ function WaitingPage() {
                   </p>
                   <p className="mt-0.5 text-[11.5px] text-muted-foreground/60">
                     Since {formatDate(item.since)} - {days} days
-                    {item.followUpAt
+                    {item.followUpAt && !invoice
                       ? ` · next check ${formatDate(item.followUpAt.slice(0, 10))}`
                       : ""}
                     {item.followUpCount ? ` · followed up ${item.followUpCount}×` : ""}
                   </p>
+                  {invoice && item.followUpAt && (
+                    <form key={item.followUpAt} className="mt-2 flex flex-wrap items-end gap-2"
+                      onSubmit={async (event) => {
+                        event.preventDefault();
+                        const input = String(new FormData(event.currentTarget).get("check"));
+                        const [day, time] = input.split("T");
+                        const at = wibInstant(day || "", time || "");
+                        if (!at || Date.parse(at) === Date.parse(item.followUpAt || "")) return;
+                        if (await editItem(item.id, {
+                          followUpAt: at, pendingInvoice: undefined,
+                          ...(item.followUpCount ? {} : { semanticContext: { promisedAt: at, when: day + " " + time + " WIB" } }),
+                        })) toast.success("Jadwal invoice diperbarui");
+                      }}>
+                      <label className="text-xs">{item.followUpCount ? "Cek berikutnya (WIB)" : "Janji dan waktu cek (WIB)"}
+                        <input type="datetime-local" name="check" required
+                          defaultValue={wibLocal(item.followUpAt)}
+                          className="block max-w-full rounded border p-1" />
+                      </label>
+                      <button className="rounded border px-2 py-1 text-xs">Koreksi jadwal</button>
+                    </form>
+                  )}
+                  {invoice && item.pendingInvoice && followUpDue &&
+                    Date.parse(item.pendingInvoice.at) === Date.parse(item.followUpAt || "") && (
+                    <label className="mt-3 block text-xs">
+                      Draf tindak lanjut untuk {item.personName} · belum dikirim
+                      <textarea key={item.pendingInvoice.version} defaultValue={item.pendingInvoice.text}
+                        className="mt-1 block w-full rounded border p-2 text-sm" rows={3} />
+                    </label>
+                  )}
                 </div>
                 <div className="flex items-center gap-1.5">
                   {followUpDue ? (

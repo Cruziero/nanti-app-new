@@ -914,6 +914,10 @@ export type Database = {
           created_at: string | null
           days_warning_threshold: number | null
           follow_up_at: string | null
+          follow_up_version: string
+          draft_version: string | null
+          pending_draft: string | null
+          next_delivery_at: string | null
           follow_up_count: number
           id: string
           last_followed_up_at: string | null
@@ -940,6 +944,10 @@ export type Database = {
           created_at?: string | null
           days_warning_threshold?: number | null
           follow_up_at?: string | null
+          follow_up_version?: string
+          draft_version?: string | null
+          pending_draft?: string | null
+          next_delivery_at?: string | null
           follow_up_count?: number
           id?: string
           last_followed_up_at?: string | null
@@ -966,6 +974,10 @@ export type Database = {
           created_at?: string | null
           days_warning_threshold?: number | null
           follow_up_at?: string | null
+          follow_up_version?: string
+          draft_version?: string | null
+          pending_draft?: string | null
+          next_delivery_at?: string | null
           follow_up_count?: number
           id?: string
           last_followed_up_at?: string | null

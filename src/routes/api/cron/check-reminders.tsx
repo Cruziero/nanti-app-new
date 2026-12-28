@@ -1,3 +1,4 @@
+import { invoiceWorkflow, prepareInvoice } from "@/lib/nanti-delegation";
 import { createFileRoute } from "@tanstack/react-router";
 import { createClient } from "@supabase/supabase-js";
 import { sendEmailNotification } from "@/lib/nanti-email.server";
@@ -34,10 +35,12 @@ export const Route = createFileRoute("/api/cron/check-reminders")({
               .eq("reminder_enabled", true),
             supabase
               .from("waiting_items")
-              .select("id,user_id,title,person_name,follow_up_at,follow_up_count")
+              .select("id,user_id,title,person_name,follow_up_at,follow_up_count,follow_up_version,workflow:semantic_context->>workflow,approved_range:semantic_context->approvedClientRange")
               .eq("status", "waiting")
               .eq("auto_follow_up_enabled", true)
               .not("follow_up_at", "is", null)
+              .is("draft_version", null)
+              .or(`next_delivery_at.is.null,next_delivery_at.lte.${now.toISOString()}`)
               .lte("follow_up_at", now.toISOString()),
             supabase.from("user_settings").select("user_id,settings"),
             supabase
@@ -81,6 +84,26 @@ export const Route = createFileRoute("/api/cron/check-reminders")({
           let processed = 0;
           let attempted = 0;
           let briefingsSent = 0;
+
+          let invoiceFailures = 0;
+          const deliveryQueue = [];
+          for (const waiting of waitingItems || []) {
+            if (waiting.workflow !== invoiceWorkflow) {
+              deliveryQueue.push(waiting);
+              continue;
+            }
+            try {
+              const created = await prepareInvoice(waiting, now, async (args) => {
+                const { data, error } = await supabase.rpc("prepare_invoice_review", args);
+                if (error) throw error;
+                return data === true;
+              });
+              if (created) processed++;
+            } catch {
+              invoiceFailures++;
+              console.error("Invoice review failed. The pending occurrence remains eligible for retry.");
+            }
+          }
 
           const today = jakartaDate(now);
           for (const row of settingsRows || []) {
@@ -257,7 +280,7 @@ export const Route = createFileRoute("/api/cron/check-reminders")({
             }
           }
 
-          for (const waiting of waitingItems || []) {
+          for (const waiting of deliveryQueue) {
             const settings = settingsByUser.get(waiting.user_id) || {};
             if (isQuietHours(settings, now)) continue;
             const channels = Array.isArray(settings.reminderChannels)
@@ -304,17 +327,19 @@ export const Route = createFileRoute("/api/cron/check-reminders")({
               await supabase
                 .from("waiting_items")
                 .update({
-                  follow_up_at: new Date(now.getTime() + 24 * 60 * 60 * 1000).toISOString(),
+                  next_delivery_at: new Date(now.getTime() + 24 * 60 * 60 * 1000).toISOString(),
                   updated_at: now.toISOString(),
                 })
                 .eq("id", waiting.id)
-                .eq("user_id", waiting.user_id);
+                .eq("user_id", waiting.user_id)
+                .eq("follow_up_version", waiting.follow_up_version);
               processed++;
             }
           }
 
           return json({
             processed,
+            invoiceFailures,
             attempted,
             taskCandidates: tasks?.length || 0,
             waitingCandidates: waitingItems?.length || 0,
