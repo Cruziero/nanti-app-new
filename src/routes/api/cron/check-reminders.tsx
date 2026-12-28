@@ -85,18 +85,24 @@ export const Route = createFileRoute("/api/cron/check-reminders")({
           let attempted = 0;
           let briefingsSent = 0;
 
+          let invoiceFailures = 0;
           const deliveryQueue = [];
           for (const waiting of waitingItems || []) {
             if (waiting.workflow !== invoiceWorkflow) {
               deliveryQueue.push(waiting);
               continue;
             }
-            const created = await prepareInvoice(waiting, now, async (args) => {
-              const { data, error } = await supabase.rpc("prepare_invoice_review", args);
-              if (error) throw error;
-              return data === true;
-            });
-            if (created) processed++;
+            try {
+              const created = await prepareInvoice(waiting, now, async (args) => {
+                const { data, error } = await supabase.rpc("prepare_invoice_review", args);
+                if (error) throw error;
+                return data === true;
+              });
+              if (created) processed++;
+            } catch {
+              invoiceFailures++;
+              console.error("Invoice review failed. The pending occurrence remains eligible for retry.");
+            }
           }
 
           const today = jakartaDate(now);
@@ -333,6 +339,7 @@ export const Route = createFileRoute("/api/cron/check-reminders")({
 
           return json({
             processed,
+            invoiceFailures,
             attempted,
             taskCandidates: tasks?.length || 0,
             waitingCandidates: waitingItems?.length || 0,

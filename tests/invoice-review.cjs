@@ -114,7 +114,7 @@ test("private context never reaches the external draft boundary", () => {
   assert.equal(privateRow.cost, sentinel);
 });
 
-test("cron persists one pending review, rejects stale candidates and never delivers", async (t) => {
+test("cron isolates failed invoices, respects cooldown and persists one owner-only draft", async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "invoice-review-"));
   let db = new PGlite(dir);
   t.after(async () => {
@@ -134,28 +134,63 @@ test("cron persists one pending review, rejects stale candidates and never deliv
       "utf8",
     ),
   );
-  const item = draftToItem(invoiceFromPaste(message), {
-    people: [],
-    projects: [],
-    sourceType: "paste",
-  });
-  item.semanticContext.internalCost = "INTERNAL_ONLY_COST_zzz";
-  item.semanticContext.approvedClientRange = [11, 19];
-  const insert = (key) =>
-    db.query(
-      "insert into waiting_items (id,user_id,title,person_name,quote,semantic_context,follow_up_at) values ($1,$2,$3,$4,$5,$6,$7)",
-      [
-        key,
-        owner,
-        item.title,
-        item.personName,
-        item.quote,
-        JSON.stringify(item.semanticContext),
-        item.followUpAt,
-      ],
+  const schema = fs.readFileSync(
+    path.join(root, "../supabase/migrations/20260814143349_create_nanti_schema.sql"),
+    "utf8",
+  );
+  const policies = schema.match(
+    /ALTER TABLE waiting_items ENABLE ROW LEVEL SECURITY;[\s\S]+?CREATE POLICY "delete_own_waiting"[^;]+;/,
+  )[0];
+  await db.exec(`
+    create schema auth;
+    create function auth.uid() returns uuid language sql as $$
+      select current_setting('test.uid')::uuid
+    $$;
+    grant usage on schema auth to authenticated;
+    grant select, insert, update, delete on waiting_items to authenticated;
+    ${policies}
+  `);
+  const other = "50000000-0000-4000-8000-000000000005";
+  async function asUser(uid, fn) {
+    return db.transaction(async (tx) => {
+      await tx.exec("set local role authenticated");
+      await tx.query("select set_config('test.uid',$1,true)", [uid]);
+      return fn(tx);
+    });
+  }
+  const browser = process.env.NANTI_LOCAL_CHROMIUM
+    ? await require("./invoice-browser.cjs")(t, clock)
+    : null;
+  let item;
+  const insert = (key, uid = owner) =>
+    asUser(uid, (tx) =>
+      tx.query(
+        "insert into waiting_items (id,user_id,title,person_name,quote,semantic_context,follow_up_at) values ($1,$2,$3,$4,$5,$6,$7)",
+        [
+          key,
+          owner,
+          item.title,
+          item.personName,
+          item.quote,
+          JSON.stringify(item.semanticContext),
+          item.followUpAt,
+        ],
+      ),
     );
-  await insert(id);
+  async function save(imported) {
+    item = imported;
+    item.semanticContext.internalCost = "INTERNAL_ONLY_COST_zzz";
+    item.semanticContext.approvedClientRange = [11, 19];
+    await insert(id);
+    return id;
+  }
+  if (browser) await browser.importItem(message, save);
+  else
+    await save(
+      draftToItem(invoiceFromPaste(message), { people: [], projects: [], sourceType: "paste" }),
+    );
   await assert.rejects(insert("30000000-0000-4000-8000-000000000003"), { code: "23505" });
+  await assert.rejects(insert("60000000-0000-4000-8000-000000000006", other), { code: "42501" });
   async function row() {
     return JSON.parse(JSON.stringify((await db.query("select * from waiting_items")).rows[0]));
   }
@@ -170,6 +205,16 @@ test("cron persists one pending review, rejects stale candidates and never deliv
     ]);
     return result.rows[0].prepared;
   }
+  const ordinary = {
+    id: "40000000-0000-4000-8000-000000000004",
+    user_id: owner,
+    title: "Synthetic check",
+    follow_up_at: due,
+    follow_up_version: "v1",
+    next_delivery_at: null,
+  };
+  const sink = [];
+  let injectFailure = true;
   const { createClient } = require("@supabase/supabase-js");
   mocks["@supabase/supabase-js"] = {
     createClient: () =>
@@ -179,7 +224,24 @@ test("cron persists one pending review, rejects stale candidates and never deliv
           fetch: async (url, options) => {
             const u = new URL(url);
             if (u.pathname.endsWith("/rpc/prepare_invoice_review")) {
+              if (injectFailure)
+                return Response.json({ message: "synthetic failure" }, { status: 400 });
               return Response.json(await persist(JSON.parse(options.body)));
+            }
+            if (u.pathname.endsWith("/notifications") && options.method === "POST") {
+              sink.push(JSON.parse(options.body));
+              return Response.json([{ id: "internal" }]);
+            }
+            if (u.pathname.endsWith("/waiting_items") && options.method === "PATCH") {
+              assert.equal(u.searchParams.get("id"), "eq." + ordinary.id);
+              assert.equal(u.searchParams.get("follow_up_version"), "eq.v1");
+              Object.assign(ordinary, JSON.parse(options.body));
+              return new Response(null, { status: 204 });
+            }
+            if (u.pathname.endsWith("/user_settings")) {
+              return Response.json([
+                { user_id: owner, settings: { reminderChannels: ["in_app"] } },
+              ]);
             }
             if (options.method !== "GET") return forbidden();
             if (u.pathname.endsWith("/waiting_items") && u.searchParams.has("draft_version")) {
@@ -195,17 +257,25 @@ test("cron persists one pending review, rejects stale candidates and never deliv
                 r.status === "waiting" &&
                 !r.draft_version &&
                 Date.parse(r.follow_up_at) <= clock.now;
-              return Response.json(
-                eligible
-                  ? [
-                      {
-                        ...r,
-                        workflow: r.semantic_context.workflow,
-                        approved_range: r.semantic_context.approvedClientRange,
-                      },
-                    ]
-                  : [],
+              assert.equal(
+                u.searchParams.get("or"),
+                "(next_delivery_at.is.null,next_delivery_at.lte." +
+                  new FixedDate().toISOString() +
+                  ")",
               );
+              const available =
+                Date.parse(ordinary.follow_up_at) <= clock.now &&
+                (!ordinary.next_delivery_at || Date.parse(ordinary.next_delivery_at) <= clock.now);
+              const invoices = eligible
+                ? [
+                    {
+                      ...r,
+                      workflow: r.semantic_context.workflow,
+                      approved_range: r.semantic_context.approvedClientRange,
+                    },
+                  ]
+                : [];
+              return Response.json(available ? [...invoices, ordinary] : invoices);
             }
             return Response.json([]);
           },
@@ -237,15 +307,54 @@ test("cron persists one pending review, rejects stale candidates and never deliv
     ),
     false,
   );
+  const partial = await tick();
+  assert.equal(partial.invoiceFailures, 1);
+  assert.equal(partial.processed, 1);
+  assert.equal((await row()).pending_draft, null);
+  assert.equal(sink.length, 1);
+  assert.equal(sink[0].item_id, ordinary.id);
+  assert.equal(ordinary.follow_up_at, due);
+  assert.equal(Date.parse(ordinary.next_delivery_at), clock.now + 86400000);
+  injectFailure = false;
   for (const count of [1, 0, 0]) {
     const result = await tick();
+    assert.equal(result.invoiceFailures, 0);
     assert.equal(result.processed, count);
     assert.equal(result.attempted, 0);
   }
   assert.equal(await prepareInvoice(selected, new FixedDate(), persist), false);
   await db.close();
   db = new PGlite(dir);
-  const saved = await row();
+  const read = (uid) =>
+    asUser(uid, async (tx) =>
+      JSON.parse(JSON.stringify((await tx.query("select * from waiting_items")).rows)),
+    );
+  const owned = await read(owner);
+  assert.equal(owned.length, 1);
+  const saved = owned[0];
+  assert.deepEqual(await read(other), []);
+  const receive = (uid) =>
+    asUser(
+      uid,
+      async (tx) =>
+        (
+          await tx.query("update waiting_items set status='received' where id=$1 returning id", [
+            id,
+          ])
+        ).rows.length,
+    );
+  assert.equal(await receive(other), 0);
+  await assert.rejects(
+    asUser(other, (tx) =>
+      tx.query("select prepare_invoice_review($1,$2,$3,$4,$4,'invalid')", [
+        id,
+        owner,
+        saved.follow_up_version,
+        due,
+      ]),
+    ),
+    { code: "42501" },
+  );
   assert.equal(saved.follow_up_at, due);
   assert.equal(saved.follow_up_count, 0);
   const review = pendingInvoice(saved);
@@ -267,6 +376,15 @@ test("cron persists one pending review, rejects stale candidates and never deliv
   assert.match(html, /belum dikirim/);
   assert.ok(html.includes(review.text));
 
+  if (browser) {
+    await browser.verify(owned, await read(other), async () => {
+      assert.equal(await receive(owner), 1);
+      return read(owner);
+    });
+    assert.equal((await row()).pending_draft, null);
+    await db.exec("update waiting_items set status='waiting'");
+    assert.equal((await tick()).processed, 1);
+  }
   const change = (at) => db.query("update waiting_items set follow_up_at=$1", [at]);
   await change("2031-01-15T08:00:00Z");
   current = await row();
@@ -296,5 +414,6 @@ test("cron persists one pending review, rejects stale candidates and never deliv
   assert.equal(race.filter(Boolean).length, 1);
   await db.exec("update waiting_items set status='received'");
   assert.equal((await row()).pending_draft, null);
+  assert.equal(sink.length, 1);
   assert.equal(outbound, 0);
 });
