@@ -1,3 +1,4 @@
+import { privateBeta, sendBetaText } from "@/lib/evolution.server";
 import { createFileRoute } from "@tanstack/react-router";
 import { createClient } from "@supabase/supabase-js";
 import { sendEmailNotification } from "@/lib/nanti-email.server";
@@ -518,7 +519,7 @@ async function sendWhatsAppNotification(
   const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID;
   const accessToken = process.env.WHATSAPP_ACCESS_TOKEN;
   const version = process.env.WHATSAPP_GRAPH_VERSION || "v26.0";
-  if (!phoneNumberId || !accessToken) return 0;
+  if (!privateBeta() && (!phoneNumberId || !accessToken)) return 0;
 
   const { data: link, error } = await supabase
     .from("whatsapp_user_links")
@@ -538,6 +539,8 @@ async function sendWhatsAppNotification(
   const storedChannels = (settingsRow as { settings?: { reminderChannels?: unknown } } | null)
     ?.settings?.reminderChannels;
   if (Array.isArray(storedChannels) && !storedChannels.includes("whatsapp")) return 0;
+
+  if (privateBeta()) return Number(await sendBetaText(String(link.phone_number), body));
 
   const { data: lastInbound, error: inboundError } = await supabase
     .from("whatsapp_messages")
