@@ -14,6 +14,7 @@ function validators(file) {
   vm.runInNewContext(source, {
     exports: api,
     require(id) {
+      if (id === "./nanti-language" || id === "@supabase/supabase-js") return {};
       if (id === "zod") return require(id);
       if (id === "@/integrations/supabase/auth-middleware") return {};
       if (id !== "@tanstack/react-start") throw new Error(id);
@@ -58,4 +59,40 @@ test("language memory validates UUIDs, enum values, defaults and record contents
   for (const patch of [{ source_item_id: "invalid" }, { memory_type: "invalid" }, { learned_value: [] }]) {
     assert.throws(() => recordLanguageMemory({ ...input, ...patch }), require("zod").ZodError);
   }
+});
+
+
+test("stored PostgreSQL IDs keep the Zod 3 shape contract across server inputs", () => {
+  const legacy = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+  const v4 = "12345678-abcd-4123-a231-111111111111";
+  const z = require("zod");
+  assert.equal(require("zod/v3").string().uuid().safeParse(legacy).success, true);
+  assert.equal(z.uuid().safeParse(legacy).success, false);
+
+  const tasks = validators("nanti-supabase.ts");
+  const memory = validators("nanti-learning.functions.ts");
+  const context = validators("nanti-context-memory.functions.ts");
+  const billing = validators("nanti-supabase-v2.ts");
+  const calendar = validators("nanti-calendar.functions.ts");
+  const checks = [
+    (id) => tasks.deleteWaitingItem({ id }).id,
+    (id) => tasks.deleteTask({ id }).id,
+    (id) => billing.deleteInvoice({ id }).id,
+    (id) => memory.setLanguageMemoryActive({ id, active: true }).id,
+    (id) => context.deleteEntityAlias({ id }).id,
+    (id) => calendar.createGoogleCalendarEvent({ task_id: id }).task_id,
+    (id) => memory.recordLanguageMemory({
+      memory_type: "phrase_alias", pattern_key: "bsk", pattern_text: "besok", source_item_id: id,
+    }).source_item_id,
+  ];
+  for (const check of checks) {
+    for (const id of [legacy, legacy.toUpperCase(), v4]) assert.equal(check(id), id);
+    for (const id of ["", "demo-42", legacy.slice(1), legacy.replace("a", "g"),
+      legacy.replaceAll("-", ""), " " + v4, v4 + "x", 42, {}]) {
+      assert.throws(() => check(id), z.ZodError);
+    }
+  }
+  assert.equal(memory.recordLanguageMemory({
+    memory_type: "phrase_alias", pattern_key: "bsk", pattern_text: "besok", source_item_id: null,
+  }).source_item_id, null);
 });
