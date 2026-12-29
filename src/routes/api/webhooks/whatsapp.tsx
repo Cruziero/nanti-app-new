@@ -1,3 +1,4 @@
+import { privateBeta, sendBetaText, receiveBeta } from "@/lib/evolution.server";
 import { createFileRoute } from "@tanstack/react-router";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
@@ -38,6 +39,7 @@ export const Route = createFileRoute("/api/webhooks/whatsapp")({
       },
 
       POST: async ({ request }) => {
+        if (privateBeta()) return receiveBeta(request, handleMessage);
         const rawBody = await request.text();
         const appSecret = process.env.WHATSAPP_APP_SECRET;
         if (!appSecret) {
@@ -1475,6 +1477,7 @@ async function handleStatus(status: StatusUpdate) {
 }
 
 async function sendText(to: string, text: string) {
+  if (privateBeta()) return sendBetaText(to, text);
   const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID;
   const accessToken = process.env.WHATSAPP_ACCESS_TOKEN;
   const version = process.env.WHATSAPP_GRAPH_VERSION || "v26.0";
