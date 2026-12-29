@@ -136,7 +136,7 @@ export const updateProject = createServerFn({ method: "POST" }).middleware([requ
   .inputValidator((data: unknown) =>
     z
       .object({
-        id: z.string().uuid(),
+        id: z.guid(),
         name: z.string().min(1).max(200).optional(),
         description: z.string().max(1000).optional(),
         color: z.string().max(20).optional(),
@@ -155,7 +155,7 @@ export const updateProject = createServerFn({ method: "POST" }).middleware([requ
   });
 
 export const deleteProject = createServerFn({ method: "POST" }).middleware([requireSupabaseAuth])
-  .inputValidator((data: unknown) => z.object({ id: z.string().uuid() }).parse(data))
+  .inputValidator((data: unknown) => z.object({ id: z.guid() }).parse(data))
   .handler(async ({ data, context }) => {
     const { userId, supabase } = context;
     const { error } = await supabase
@@ -203,7 +203,7 @@ export const updatePerson = createServerFn({ method: "POST" }).middleware([requi
   .inputValidator((data: unknown) =>
     z
       .object({
-        id: z.string().uuid(),
+        id: z.guid(),
         name: z.string().min(1).max(200).optional(),
         company: z.string().max(200).optional(),
         role: z.string().max(200).optional(),
@@ -223,7 +223,7 @@ export const updatePerson = createServerFn({ method: "POST" }).middleware([requi
   });
 
 export const deletePerson = createServerFn({ method: "POST" }).middleware([requireSupabaseAuth])
-  .inputValidator((data: unknown) => z.object({ id: z.string().uuid() }).parse(data))
+  .inputValidator((data: unknown) => z.object({ id: z.guid() }).parse(data))
   .handler(async ({ data, context }) => {
     const { userId, supabase } = context;
     const { error } = await supabase
@@ -288,10 +288,10 @@ export const logPersonActivity = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((data: unknown) =>
     z.object({
-      person_id: z.string().uuid(),
+      person_id: z.guid(),
       event_type: z.enum(["captured", "completed", "followed_up", "received", "conversation", "note"]),
-      item_id: z.string().uuid().optional().nullable(),
-      conversation_id: z.string().uuid().optional().nullable(),
+      item_id: z.guid().optional().nullable(),
+      conversation_id: z.guid().optional().nullable(),
       summary: z.string().min(1).max(1000),
       source: z.string().max(200).optional().nullable(),
       occurred_at: z.string().optional(),
@@ -358,9 +358,9 @@ export const createTask = createServerFn({ method: "POST" }).middleware([require
         status: z.enum(["pending", "completed", "dismissed"]).optional(),
         priority: z.enum(["low", "medium", "high", "urgent"]).optional(),
         due_date: z.string().optional(),
-        project_id: z.string().uuid().optional(),
-        person_id: z.string().uuid().optional(),
-        conversation_id: z.string().uuid().optional(),
+        project_id: z.guid().optional(),
+        person_id: z.guid().optional(),
+        conversation_id: z.guid().optional(),
         source: z.string().max(200).optional(),
         quote: z.string().max(2000).optional(),
         ai_note: z.string().max(2000).optional(),
@@ -402,15 +402,15 @@ export const updateTask = createServerFn({ method: "POST" }).middleware([require
   .inputValidator((data: unknown) =>
     z
       .object({
-        id: z.string().uuid(),
+        id: z.guid(),
         title: z.string().min(1).max(500).optional(),
         description: z.string().max(2000).optional(),
         type: z.enum(["task", "commitment", "deadline", "waiting", "followup"]).optional(),
         status: z.enum(["pending", "completed", "dismissed"]).optional(),
         priority: z.enum(["low", "medium", "high", "urgent"]).optional(),
         due_date: z.string().optional(),
-        project_id: z.string().uuid().optional().nullable(),
-        person_id: z.string().uuid().optional().nullable(),
+        project_id: z.guid().optional().nullable(),
+        person_id: z.guid().optional().nullable(),
         time: z.string().max(20).optional().nullable(),
         person_name: z.string().max(200).optional().nullable(),
         project_name: z.string().max(200).optional().nullable(),
@@ -450,7 +450,7 @@ export const updateTask = createServerFn({ method: "POST" }).middleware([require
   });
 
 export const deleteTask = createServerFn({ method: "POST" }).middleware([requireSupabaseAuth])
-  .inputValidator((data: unknown) => z.object({ id: z.string().uuid() }).parse(data))
+  .inputValidator((data: unknown) => z.object({ id: z.guid() }).parse(data))
   .handler(async ({ data, context }) => {
     const { userId, supabase } = context;
     const { error } = await supabase.from("tasks").delete().eq("id", data.id).eq("user_id", userId).select("id").single();
@@ -474,8 +474,8 @@ export const createWaitingItem = createServerFn({ method: "POST" }).middleware([
     z
       .object({
         title: z.string().min(1).max(500),
-        person_id: z.string().uuid().optional(),
-        project_id: z.string().uuid().optional(),
+        person_id: z.guid().optional(),
+        project_id: z.guid().optional(),
         status: z.enum(["waiting", "received", "snoozed"]).optional(),
         started_at: z.string().optional(),
         days_warning_threshold: z.number().optional(),
@@ -486,7 +486,7 @@ export const createWaitingItem = createServerFn({ method: "POST" }).middleware([
         ai_note: z.string().max(2000).optional(),
         confidence: z.number().min(0).max(1).optional(),
         source_type: z.enum(["paste", "screenshot", "chat", "demo", "manual", "whatsapp", "calendar"]).optional(),
-        conversation_id: z.string().uuid().optional(),
+        conversation_id: z.guid().optional(),
         follow_up_at: z.string().optional().nullable(),
         last_followed_up_at: z.string().optional().nullable(),
         follow_up_count: z.number().int().min(0).optional(),
@@ -520,11 +520,11 @@ export const updateWaitingItem = createServerFn({ method: "POST" }).middleware([
   .inputValidator((data: unknown) =>
     z
       .object({
-        id: z.string().uuid(),
+        id: z.guid(),
         title: z.string().min(1).max(500).optional(),
         status: z.enum(["waiting", "received", "snoozed"]).optional(),
-        person_id: z.string().uuid().optional().nullable(),
-        project_id: z.string().uuid().optional().nullable(),
+        person_id: z.guid().optional().nullable(),
+        project_id: z.guid().optional().nullable(),
         person_name: z.string().max(200).optional().nullable(),
         project_name: z.string().max(200).optional().nullable(),
         follow_up_at: z.string().optional().nullable(),
@@ -563,7 +563,7 @@ export const updateWaitingItem = createServerFn({ method: "POST" }).middleware([
   });
 
 export const deleteWaitingItem = createServerFn({ method: "POST" }).middleware([requireSupabaseAuth])
-  .inputValidator((data: unknown) => z.object({ id: z.string().uuid() }).parse(data))
+  .inputValidator((data: unknown) => z.object({ id: z.guid() }).parse(data))
   .handler(async ({ data, context }) => {
     const { userId, supabase } = context;
     const { error } = await supabase
@@ -620,9 +620,9 @@ export const updateInboxItem = createServerFn({ method: "POST" }).middleware([re
   .inputValidator((data: unknown) =>
     z
       .object({
-        id: z.string().uuid(),
+        id: z.guid(),
         status: z.enum(["pending", "tracked", "ignored"]).optional(),
-        task_id: z.string().uuid().optional().nullable(),
+        task_id: z.guid().optional().nullable(),
         semantic_context: z.record(z.string(), z.unknown()).optional(),
       })
       .parse(data),
@@ -643,7 +643,7 @@ export const updateInboxItem = createServerFn({ method: "POST" }).middleware([re
 export const promoteInboxItem = createServerFn({ method: "POST" }).middleware([requireSupabaseAuth])
   .inputValidator((data: unknown) =>
     z.object({
-      id: z.string().uuid(),
+      id: z.guid(),
       title: z.string().min(1).max(500).optional(),
       person_name: z.string().max(200).optional(),
       due_date: z.string().optional(),
@@ -666,7 +666,7 @@ export const promoteInboxItem = createServerFn({ method: "POST" }).middleware([r
 export const markWaitingFollowedUp = createServerFn({ method: "POST" }).middleware([requireSupabaseAuth])
   .inputValidator((data: unknown) =>
     z.object({
-      id: z.string().uuid(),
+      id: z.guid(),
       next_days: z.number().int().min(1).max(30).default(2),
     }).parse(data),
   )
@@ -762,7 +762,7 @@ export const logProductEvent = createServerFn({ method: "POST" }).middleware([re
   .inputValidator((data: unknown) =>
     z.object({
       event_name: z.string().min(1).max(120),
-      item_id: z.string().uuid().optional().nullable(),
+      item_id: z.guid().optional().nullable(),
       source: z.string().max(80).optional(),
       properties: z.record(z.string(), z.unknown()).optional(),
     }).parse(data),
@@ -865,7 +865,7 @@ export const updateNotification = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((data: unknown) =>
     z.object({
-      id: z.string().uuid(),
+      id: z.guid(),
       status: z.enum(["read", "dismissed"]),
     }).parse(data),
   )

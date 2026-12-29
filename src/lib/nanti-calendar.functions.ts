@@ -307,7 +307,7 @@ export const createGoogleCalendarEvent = createServerFn({ method: "POST" })
   .inputValidator((data: unknown) =>
     z
       .object({
-        task_id: z.string().uuid(),
+        task_id: z.guid(),
         duration_minutes: z.number().int().min(5).max(1440).optional(),
       })
       .parse(data),

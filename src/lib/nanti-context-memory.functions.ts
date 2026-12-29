@@ -78,7 +78,7 @@ export const recordEntityAlias = createServerFn({ method: "POST" })
   .inputValidator((data: unknown) =>
     z.object({
       entity_type: z.enum(["person", "project", "location"]),
-      entity_id: z.string().uuid().optional().nullable(),
+      entity_id: z.guid().optional().nullable(),
       canonical_name: z.string().min(1).max(500),
       alias_text: z.string().min(1).max(1000),
       metadata: z.record(z.string(), z.unknown()).optional().default({}),
@@ -131,7 +131,7 @@ export const observeUserRoutine = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((data: unknown) =>
     z.object({
-      source_item_id: z.string().uuid().optional().nullable(),
+      source_item_id: z.guid().optional().nullable(),
       what: z.string().min(1).max(500),
       where: z.string().max(300).optional().nullable(),
       how: z.string().max(300).optional().nullable(),
@@ -201,7 +201,7 @@ export const observeUserRoutine = createServerFn({ method: "POST" })
 export const setEntityAliasActive = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((data: unknown) =>
-    z.object({ id: z.string().uuid(), active: z.boolean() }).parse(data),
+    z.object({ id: z.guid(), active: z.boolean() }).parse(data),
   )
   .handler(async ({ data, context }) => {
     const { userId, supabase } = context;
@@ -218,7 +218,7 @@ export const setEntityAliasActive = createServerFn({ method: "POST" })
 
 export const deleteEntityAlias = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((data: unknown) => z.object({ id: z.string().uuid() }).parse(data))
+  .inputValidator((data: unknown) => z.object({ id: z.guid() }).parse(data))
   .handler(async ({ data, context }) => {
     const { userId, supabase } = context;
     const { data: row, error } = await supabase
@@ -235,7 +235,7 @@ export const deleteEntityAlias = createServerFn({ method: "POST" })
 export const setUserRoutineActive = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((data: unknown) =>
-    z.object({ id: z.string().uuid(), active: z.boolean() }).parse(data),
+    z.object({ id: z.guid(), active: z.boolean() }).parse(data),
   )
   .handler(async ({ data, context }) => {
     const { userId, supabase } = context;
@@ -252,7 +252,7 @@ export const setUserRoutineActive = createServerFn({ method: "POST" })
 
 export const deleteUserRoutine = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((data: unknown) => z.object({ id: z.string().uuid() }).parse(data))
+  .inputValidator((data: unknown) => z.object({ id: z.guid() }).parse(data))
   .handler(async ({ data, context }) => {
     const { userId, supabase } = context;
     const { data: row, error } = await supabase

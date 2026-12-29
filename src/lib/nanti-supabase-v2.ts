@@ -138,7 +138,7 @@ export const createReminder = createServerFn({ method: "POST" }).middleware([req
   .inputValidator((data: unknown) =>
     z
       .object({
-        item_id: z.string().uuid(),
+        item_id: z.guid(),
         stage: z.enum(["preparation", "due", "checkin", "overdue"]),
         channel: z.enum(["whatsapp", "push", "calendar", "in_app"]),
         scheduled_at: z.string(),
@@ -161,7 +161,7 @@ export const updateReminder = createServerFn({ method: "POST" }).middleware([req
   .inputValidator((data: unknown) =>
     z
       .object({
-        id: z.string().uuid(),
+        id: z.guid(),
         status: z
           .enum(["scheduled", "sent", "delivered", "read", "failed", "cancelled"])
           .optional(),
@@ -230,7 +230,7 @@ export const createNotification = createServerFn({ method: "POST" }).middleware(
         body: z.string().min(1).max(1000),
         channel: z.enum(["whatsapp", "push", "calendar", "in_app"]),
         scheduled_at: z.string(),
-        item_id: z.string().uuid().optional(),
+        item_id: z.guid().optional(),
         metadata: z.record(z.string(), z.unknown()).optional(),
       })
       .parse(data),
@@ -247,7 +247,7 @@ export const createNotification = createServerFn({ method: "POST" }).middleware(
   });
 
 export const markNotificationRead = createServerFn({ method: "POST" }).middleware([requireSupabaseAuth])
-  .inputValidator((data: unknown) => z.object({ id: z.string().uuid() }).parse(data))
+  .inputValidator((data: unknown) => z.object({ id: z.guid() }).parse(data))
   .handler(async ({ data, context }) => {
     const { userId, supabase } = context;
     const { error } = await supabase
@@ -279,7 +279,7 @@ export const createInvoiceRow = createServerFn({ method: "POST" }).middleware([r
         invoice_number: z.string().min(1).max(50),
         client_name: z.string().min(1).max(200),
         client_address: z.string().max(500).optional(),
-        client_id: z.string().uuid().optional(),
+        client_id: z.guid().optional(),
         business_name: z.string().max(200).optional(),
         business_address: z.string().max(500).optional(),
         date: z.string(),
@@ -333,7 +333,7 @@ export const updateInvoiceRow = createServerFn({ method: "POST" }).middleware([r
   .inputValidator((data: unknown) =>
     z
       .object({
-        id: z.string().uuid(),
+        id: z.guid(),
         status: z
           .enum([
             "draft",
@@ -364,7 +364,7 @@ export const updateInvoiceRow = createServerFn({ method: "POST" }).middleware([r
   });
 
 export const deleteInvoice = createServerFn({ method: "POST" }).middleware([requireSupabaseAuth])
-  .inputValidator((data: unknown) => z.object({ id: z.string().uuid() }).parse(data))
+  .inputValidator((data: unknown) => z.object({ id: z.guid() }).parse(data))
   .handler(async ({ data, context }) => {
     const { userId, supabase } = context;
     const { error } = await supabase

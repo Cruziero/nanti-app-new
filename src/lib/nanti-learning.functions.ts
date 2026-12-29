@@ -34,7 +34,7 @@ const memoryInput = z.object({
   pattern_text: z.string().min(1).max(1000),
   learned_value: z.record(z.string(), z.unknown()).default({}),
   example_text: z.string().max(3000).optional().nullable(),
-  source_item_id: z.string().uuid().optional().nullable(),
+  source_item_id: z.guid().optional().nullable(),
   confidence: z.number().min(0).max(1).optional().default(0.72),
 });
 
@@ -80,7 +80,7 @@ export const recordLanguageMemory = createServerFn({ method: "POST" })
 export const setLanguageMemoryActive = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((data: unknown) =>
-    z.object({ id: z.string().uuid(), active: z.boolean() }).parse(data),
+    z.object({ id: z.guid(), active: z.boolean() }).parse(data),
   )
   .handler(async ({ data, context }) => {
     const { userId, supabase } = context;
@@ -97,7 +97,7 @@ export const setLanguageMemoryActive = createServerFn({ method: "POST" })
 
 export const deleteLanguageMemory = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((data: unknown) => z.object({ id: z.string().uuid() }).parse(data))
+  .inputValidator((data: unknown) => z.object({ id: z.guid() }).parse(data))
   .handler(async ({ data, context }) => {
     const { userId, supabase } = context;
     const { data: removed, error } = await supabase
