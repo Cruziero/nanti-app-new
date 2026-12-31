@@ -17,3 +17,19 @@ Keep staging blocked until the operator authorizes an isolated synthetic run. A 
 - [ ] Reopen Waiting as A. Confirm one editable draft, correct time, approved synthetic range only, and no internal cost in the external input or output. Mark received and reload. Expect zero drafts. Repeat with a correction after candidate selection and verify stale work cannot commit.
 - [ ] Inject one invoice failure in the isolated adapter. Require invoiceFailures = 1, one ordinary sink event, no false success, successful retry and no duplicate during next_delivery_at cooldown.
 - [ ] Retain sanitized counts and timestamps only. Remove synthetic fixtures and stop the isolated dispatcher under the approved cleanup plan. Keep live model evaluation, real phone push and production rollout separate.
+
+## Reminder worker preflight (draft only)
+
+Both build and runtime VERCEL_ENV must identify preview. Pin NANTI_PRODUCTION_REF
+at build time from independently verified non-secret metadata. Build the browser
+with VITE_SUPABASE_URL pointing at a fresh empty, synthetic-only project. Never
+restore production data or scheduled jobs. At runtime require NANTI_SYNTHETIC_ONLY=1
+and NANTI_SYNTHETIC_REF matching that project. Each supplied runtime URL must
+match https://<ref>.supabase.co (optional trailing slash). Unknown targets stop
+both normal and dry runs before client creation. Matching production scopes
+retain the original production path.
+
+Only in-app records and draft writes are enabled on the isolated route. This
+guard cannot prove database contents, credential separation, network denial or
+dispatcher isolation. Verify those separately before authorizing any request.
+Dry runs read counts and cannot prove persistence or cadence.

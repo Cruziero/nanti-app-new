@@ -37,19 +37,38 @@ function forbidden() {
 }
 mocks["@/lib/nanti-email.server"] = { sendEmailNotification: forbidden };
 
-function load(file) {
+const ref = "a".repeat(20);
+const prod = "p".repeat(20);
+const target = "https://" + ref + ".supabase.co";
+const shared = "https://" + prod + ".supabase.co";
+const preview = {
+  VERCEL_ENV: "preview",
+  NANTI_SYNTHETIC_ONLY: "1",
+  NANTI_SYNTHETIC_REF: ref,
+  VITE_SUPABASE_URL: target,
+  SUPABASE_URL: target,
+  CRON_SECRET: "synthetic",
+};
+const cron = "routes/api/cron/check-reminders.tsx";
+
+function load(file, env = preview, browser = target, scope = "preview", production = prod) {
   if (modules.has(file)) return modules.get(file);
   const exports = {};
   modules.set(file, exports);
   const filename = path.join(root, file);
-  const js = ts.transpileModule(fs.readFileSync(filename, "utf8"), {
-    fileName: filename,
-    compilerOptions: {
-      module: ts.ModuleKind.CommonJS,
-      target: ts.ScriptTarget.ES2022,
-      jsx: ts.JsxEmit.ReactJSX,
+  const js = ts.transpileModule(
+    fs
+      .readFileSync(filename, "utf8")
+      .replace('import.meta.env["VITE_SUPABASE_URL"]', "__BROWSER_URL__"),
+    {
+      fileName: filename,
+      compilerOptions: {
+        module: ts.ModuleKind.CommonJS,
+        target: ts.ScriptTarget.ES2022,
+        jsx: ts.JsxEmit.ReactJSX,
+      },
     },
-  }).outputText;
+  ).outputText;
   function local(id) {
     if (mocks[id]) return mocks[id];
     if (id.startsWith("@/")) return load(id.slice(2) + ".ts");
@@ -57,13 +76,17 @@ function load(file) {
     if (["react/jsx-runtime", "react"].includes(id)) return require(id);
     throw Error("Unexpected dependency " + id);
   }
-  new Function("require", "exports", "Date", "process", "fetch", js)(
-    local,
-    exports,
-    FixedDate,
-    { env: { CRON_SECRET: "synthetic" } },
-    forbidden,
-  );
+  new Function(
+    "require",
+    "exports",
+    "Date",
+    "process",
+    "fetch",
+    "__BROWSER_URL__",
+    "__NANTI_BUILD_SCOPE__",
+    "__NANTI_PRODUCTION_REF__",
+    js,
+  )(local, exports, FixedDate, { env }, forbidden, browser, scope, production);
   return exports;
 }
 
@@ -112,6 +135,52 @@ test("private context never reaches the external draft boundary", () => {
   assert.ok(!JSON.stringify({ input, draft }).includes(sentinel));
   assert.equal(externalDraftInput({ approved_range: [11, sentinel] }).range, null);
   assert.equal(privateRow.cost, sentinel);
+});
+
+test("unsafe scopes reject normal and dry runs before client creation", async () => {
+  const clients = [];
+  mocks["@supabase/supabase-js"] = {
+    createClient(url) {
+      clients.push(url);
+      return {};
+    },
+  };
+  const cases = [
+    [{ NANTI_SYNTHETIC_ONLY: undefined }],
+    [{ NANTI_SYNTHETIC_REF: undefined }],
+    [{ VERCEL_ENV: undefined }],
+    [{ VERCEL_ENV: "production" }],
+    [{}, target, ""],
+    [{}, target, "production"],
+    [{}, target, "preview", ""],
+    [{}, target, "preview", ref],
+    [{}, shared],
+    [{}, ""],
+    [{ VITE_SUPABASE_URL: shared }],
+    [{ SUPABASE_URL: shared }],
+    [{ VITE_SUPABASE_URL: undefined, SUPABASE_URL: undefined }],
+    [{ VITE_SUPABASE_URL: target + "@other.invalid" }],
+    [{ SUPABASE_URL: target + "?x" }],
+    [{ NANTI_SYNTHETIC_REF: prod, VITE_SUPABASE_URL: shared, SUPABASE_URL: shared }, shared],
+  ];
+  try {
+    for (const [overrides, ...build] of cases) {
+      modules.delete(cron);
+      const get = load(cron, { ...preview, ...overrides }, ...build).Route.server.handlers.GET;
+      for (const suffix of ["", "?dry_run=1"]) {
+        const response = await get({
+          request: new Request("https://local.invalid/" + suffix, {
+            headers: { Authorization: "Bearer synthetic" },
+          }),
+        });
+        assert.deepEqual(clients, []);
+        assert.equal(response.status, 403);
+      }
+    }
+    assert.equal(outbound, 0);
+  } finally {
+    modules.delete(cron);
+  }
 });
 
 test("cron isolates failed invoices, respects cooldown and persists one owner-only draft", async (t) => {
@@ -240,7 +309,10 @@ test("cron isolates failed invoices, respects cooldown and persists one owner-on
             }
             if (u.pathname.endsWith("/user_settings")) {
               return Response.json([
-                { user_id: owner, settings: { reminderChannels: ["in_app"] } },
+                {
+                  user_id: owner,
+                  settings: { reminderChannels: ["in_app", "email", "push", "whatsapp"] },
+                },
               ]);
             }
             if (options.method !== "GET") return forbidden();
@@ -415,5 +487,76 @@ test("cron isolates failed invoices, respects cooldown and persists one owner-on
   await db.exec("update waiting_items set status='received'");
   assert.equal((await row()).pending_draft, null);
   assert.equal(sink.length, 1);
+  assert.equal(outbound, 0);
+});
+
+test("preview captures only in-app briefing and task, production retains URL precedence", async () => {
+  const { createClient } = require("@supabase/supabase-js");
+  const channels = ["email", "push", "whatsapp", "in_app"];
+  const captured = [];
+  const clients = [];
+  const now = new FixedDate("2031-01-14T02:00:00Z");
+  clock.now = now.getTime();
+  mocks["@supabase/supabase-js"] = {
+    createClient(url) {
+      clients.push(url);
+      return createClient("https://local.invalid", "synthetic", {
+        auth: { persistSession: false, autoRefreshToken: false },
+        global: {
+          async fetch(input, options) {
+            const table = new URL(input).pathname.split("/").pop();
+            if (table === "notifications") {
+              captured.push(JSON.parse(options.body).notification_type);
+              return Response.json([{ id: "capture" }]);
+            }
+            if (table === "user_settings")
+              return Response.json([
+                {
+                  user_id: "A",
+                  settings: { briefingTime: "09:00", reminderChannels: channels },
+                },
+              ]);
+            if (table === "tasks") {
+              if (options.method === "PATCH") return new Response(null, { status: 204 });
+              return Response.json([
+                {
+                  id: "T",
+                  user_id: "A",
+                  title: "Synthetic",
+                  reminder_time: now.toISOString(),
+                  reminder_channels: channels,
+                },
+              ]);
+            }
+            if (["inbox_items", "waiting_items"].includes(table)) return Response.json([]);
+            return forbidden();
+          },
+        },
+      });
+    },
+  };
+  for (const scope of ["preview", "production"]) {
+    modules.delete(cron);
+    const env =
+      scope === "preview"
+        ? { ...preview, VITE_SUPABASE_URL: undefined }
+        : {
+            VERCEL_ENV: scope,
+            VITE_SUPABASE_URL: shared,
+            SUPABASE_URL: target,
+            CRON_SECRET: "synthetic",
+          };
+    const get = load(cron, env, target, scope).Route.server.handlers.GET;
+    const response = await get({
+      request: new Request(
+        "https://local.invalid/" + (scope === "production" ? "?dry_run=1" : ""),
+        { headers: { Authorization: "Bearer synthetic" } },
+      ),
+    });
+    assert.equal(response.status, 200);
+    if (scope === "preview") assert.equal((await response.json()).attempted, 2);
+  }
+  assert.deepEqual(clients, [target, shared]);
+  assert.deepEqual(captured, ["briefing", "task_due"]);
   assert.equal(outbound, 0);
 });
