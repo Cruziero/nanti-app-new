@@ -5,13 +5,49 @@ import { sendEmailNotification } from "@/lib/nanti-email.server";
 
 const WHATSAPP_LAUNCH_ENABLED = true;
 
+declare const __NANTI_BUILD_SCOPE__: string;
+declare const __NANTI_PRODUCTION_REF__: string;
+
+function reminderTarget() {
+  const env = process.env;
+  const url = env["VITE_SUPABASE_URL"] || env["SUPABASE_URL"] || "";
+  if (__NANTI_BUILD_SCOPE__ === "production" && env["VERCEL_ENV"] === "production") {
+    return { url, isolated: false };
+  }
+
+  const ref = env["NANTI_SYNTHETIC_REF"] || "";
+  const validRef = /^[a-z0-9]{20}$/;
+  if (
+    __NANTI_BUILD_SCOPE__ !== "preview" ||
+    env["VERCEL_ENV"] !== "preview" ||
+    env["NANTI_SYNTHETIC_ONLY"] !== "1" ||
+    !validRef.test(ref) ||
+    !validRef.test(__NANTI_PRODUCTION_REF__) ||
+    ref === __NANTI_PRODUCTION_REF__
+  ) return null;
+
+  // Match the browser's Vite substitution independently of runtime URL precedence.
+  const expected = "https://" + ref + ".supabase.co";
+  const matches = (value: unknown) => value === expected || value === expected + "/";
+  if (
+    !matches(import.meta.env["VITE_SUPABASE_URL"]) ||
+    !matches(url) ||
+    (env["VITE_SUPABASE_URL"] !== undefined && !matches(env["VITE_SUPABASE_URL"])) ||
+    (env["SUPABASE_URL"] !== undefined && !matches(env["SUPABASE_URL"]))
+  ) return null;
+  return { url: expected, isolated: true };
+}
+
 export const Route = createFileRoute("/api/cron/check-reminders")({
   server: {
     handlers: {
       GET: async ({ request }) => {
         try {
+          const target = reminderTarget();
+          if (!target) return json({ error: "Worker scope blocked" }, 403);
+          const { isolated } = target;
           const supabase = createClient(
-            process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || "",
+            target.url,
             process.env.SUPABASE_SERVICE_ROLE_KEY || "",
           );
           if (!await isAuthorized(request, supabase)) {
@@ -162,7 +198,7 @@ export const Route = createFileRoute("/api/cron/check-reminders")({
                 dedupeKey: `briefing:${today}`,
               });
             }
-            if (channels.includes("push")) {
+            if (!isolated && channels.includes("push")) {
               attempted++;
               sent += await sendPushNotification(supabase, row.user_id, {
                 title: "Your NANTI briefing",
@@ -171,12 +207,12 @@ export const Route = createFileRoute("/api/cron/check-reminders")({
                 data: { url: "/app/today" },
               });
             }
-            if (WHATSAPP_LAUNCH_ENABLED && channels.includes("whatsapp")) {
+            if (!isolated && WHATSAPP_LAUNCH_ENABLED && channels.includes("whatsapp")) {
               attempted++;
               sent += await sendWhatsAppNotification(supabase, row.user_id, body);
             }
             // The briefing window spans two 5-minute scheduler runs; email only on the first.
-            if (channels.includes("email") && isFirstBriefingRun(settings, now)) {
+            if (!isolated && channels.includes("email") && isFirstBriefingRun(settings, now)) {
               attempted++;
               sent += await sendEmailNotification(supabase, row.user_id, {
                 subject: "Your NANTI briefing",
@@ -241,7 +277,7 @@ export const Route = createFileRoute("/api/cron/check-reminders")({
                 dedupeKey: `task:${task.id}:${bucket}`,
               });
             }
-            if (channels.includes("push")) {
+            if (!isolated && channels.includes("push")) {
               attempted++;
               sent += await sendPushNotification(supabase, task.user_id, {
                 title,
@@ -250,7 +286,7 @@ export const Route = createFileRoute("/api/cron/check-reminders")({
                 data: { itemId: task.id, url: "/app/today" },
               });
             }
-            if (WHATSAPP_LAUNCH_ENABLED && channels.includes("whatsapp")) {
+            if (!isolated && WHATSAPP_LAUNCH_ENABLED && channels.includes("whatsapp")) {
               attempted++;
               sent += await sendWhatsAppNotification(
                 supabase,
@@ -258,7 +294,7 @@ export const Route = createFileRoute("/api/cron/check-reminders")({
                 `${title}: ${reminderBody}`,
               );
             }
-            if (channels.includes("email")) {
+            if (!isolated && channels.includes("email")) {
               attempted++;
               sent += await sendEmailNotification(supabase, task.user_id, {
                 subject: `${title}: ${task.title}`,
@@ -301,7 +337,7 @@ export const Route = createFileRoute("/api/cron/check-reminders")({
                 dedupeKey: `waiting:${waiting.id}:${dayBucket}`,
               });
             }
-            if (channels.includes("push")) {
+            if (!isolated && channels.includes("push")) {
               attempted++;
               sent += await sendPushNotification(supabase, waiting.user_id, {
                 title: "Waktunya follow up",
@@ -310,11 +346,11 @@ export const Route = createFileRoute("/api/cron/check-reminders")({
                 data: { itemId: waiting.id, url: "/app/waiting" },
               });
             }
-            if (WHATSAPP_LAUNCH_ENABLED && channels.includes("whatsapp")) {
+            if (!isolated && WHATSAPP_LAUNCH_ENABLED && channels.includes("whatsapp")) {
               attempted++;
               sent += await sendWhatsAppNotification(supabase, waiting.user_id, body);
             }
-            if (channels.includes("email")) {
+            if (!isolated && channels.includes("email")) {
               attempted++;
               sent += await sendEmailNotification(supabase, waiting.user_id, {
                 subject: "Waktunya follow up",
