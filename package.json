@@ -15,7 +15,7 @@
     "test:quality": "npm run test:semantic && npm run test:assistant-quality && npm run test:live-eval-config && node --test tests/validator-compat.cjs",
     "eval:assistant-live": "node tests/assistant-live-eval.cjs",
     "test:live-eval-config": "node --check tests/assistant-live-eval.cjs && node --test tests/assistant-score.cjs",
-    "test:ai-transport": "node --test tests/ai-transport.cjs",
+    "test:ai-transport": "node --test tests/ai-transport.cjs tests/private-loop.cjs",
     "test:account-export": "node --test tests/account-export.cjs",
     "test:planner": "node --test tests/planner.cjs",
     "verify:launch": "npm run test:quality && npm run test:ai-transport && npm run test:account-export && npm run test:planner && npm run build"
