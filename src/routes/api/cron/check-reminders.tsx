@@ -56,332 +56,7 @@ export const Route = createFileRoute("/api/cron/check-reminders")({
           const now = new Date();
           const dryRun = new URL(request.url).searchParams.get("dry_run") === "1";
 
-          const [
-            { data: tasks, error: taskError },
-            { data: waitingItems, error: waitingError },
-            { data: settingsRows, error: settingsError },
-            { data: briefingTasks, error: briefingTaskError },
-            { data: briefingWaiting, error: briefingWaitingError },
-            { data: briefingInbox, error: briefingInboxError },
-          ] = await Promise.all([
-            supabase
-              .from("tasks")
-              .select("id,user_id,title,due_date,time,reminder_time,reminder_channels,reminder_intensity,last_reminded_at,reminder_count,semantic_context")
-              .eq("status", "pending")
-              .eq("reminder_enabled", true),
-            supabase
-              .from("waiting_items")
-              .select("id,user_id,title,person_name,follow_up_at,follow_up_count,follow_up_version,workflow:semantic_context->>workflow,approved_range:semantic_context->approvedClientRange")
-              .eq("status", "waiting")
-              .eq("auto_follow_up_enabled", true)
-              .not("follow_up_at", "is", null)
-              .is("draft_version", null)
-              .or(`next_delivery_at.is.null,next_delivery_at.lte.${now.toISOString()}`)
-              .lte("follow_up_at", now.toISOString()),
-            supabase.from("user_settings").select("user_id,settings"),
-            supabase
-              .from("tasks")
-              .select("id,user_id,title,due_date,priority")
-              .eq("status", "pending"),
-            supabase
-              .from("waiting_items")
-              .select("id,user_id,title,follow_up_at,status")
-              .in("status", ["waiting", "snoozed"]),
-            supabase
-              .from("inbox_items")
-              .select("id,user_id,title")
-              .eq("status", "pending"),
-          ]);
-
-          if (taskError) throw taskError;
-          if (waitingError) throw waitingError;
-          if (settingsError) throw settingsError;
-          if (briefingTaskError) throw briefingTaskError;
-          if (briefingWaitingError) throw briefingWaitingError;
-          if (briefingInboxError) throw briefingInboxError;
-
-          if (dryRun) {
-            return json({
-              ok: true,
-              dryRun: true,
-              taskCandidates: tasks?.length || 0,
-              waitingCandidates: waitingItems?.length || 0,
-              briefingWindows: (settingsRows || []).filter((row) =>
-                isBriefingWindow((row.settings || {}) as Record<string, unknown>, now),
-              ).length,
-              timestamp: now.toISOString(),
-            });
-          }
-
-          const settingsByUser = new Map(
-            (settingsRows || []).map((row) => [row.user_id, (row.settings || {}) as Record<string, unknown>]),
-          );
-
-          let processed = 0;
-          let attempted = 0;
-          let briefingsSent = 0;
-
-          let invoiceFailures = 0;
-          const deliveryQueue = [];
-          for (const waiting of waitingItems || []) {
-            if (waiting.workflow !== invoiceWorkflow) {
-              deliveryQueue.push(waiting);
-              continue;
-            }
-            try {
-              const created = await prepareInvoice(waiting, now, async (args) => {
-                const { data, error } = await supabase.rpc("prepare_invoice_review", args);
-                if (error) throw error;
-                return data === true;
-              });
-              if (created) processed++;
-            } catch {
-              invoiceFailures++;
-              console.error("Invoice review failed. The pending occurrence remains eligible for retry.");
-            }
-          }
-
-          const today = jakartaDate(now);
-          for (const row of settingsRows || []) {
-            const settings = (row.settings || {}) as Record<string, unknown>;
-            const notificationPrefs =
-              settings.notifications && typeof settings.notifications === "object"
-                ? (settings.notifications as Record<string, unknown>)
-                : {};
-            if (notificationPrefs["Briefing harian"] === false) continue;
-            if (!isBriefingWindow(settings, now) || isQuietHours(settings, now)) continue;
-
-            const userTasks = (briefingTasks || []).filter((task) => task.user_id === row.user_id);
-            const userWaiting = (briefingWaiting || []).filter(
-              (item) => item.user_id === row.user_id,
-            );
-            const userInbox = (briefingInbox || []).filter((item) => item.user_id === row.user_id);
-            const overdue = userTasks.filter(
-              (task) => task.due_date && String(task.due_date).slice(0, 10) < today,
-            );
-            const dueToday = userTasks.filter(
-              (task) => task.due_date && String(task.due_date).slice(0, 10) === today,
-            );
-            const waitingDue = userWaiting.filter(
-              (item) => item.follow_up_at && new Date(item.follow_up_at).getTime() <= now.getTime(),
-            );
-            const ordered = [...userTasks].sort((a, b) => {
-              const aDay = a.due_date ? String(a.due_date).slice(0, 10) : "9999-12-31";
-              const bDay = b.due_date ? String(b.due_date).slice(0, 10) : "9999-12-31";
-              if (aDay !== bDay) return aDay.localeCompare(bDay);
-              const rank = (priority: string | null) =>
-                priority === "urgent" ? 4 : priority === "high" ? 3 : priority === "medium" ? 2 : 1;
-              return rank(b.priority) - rank(a.priority);
-            });
-            const first = ordered[0]?.title;
-            const bodyParts = [
-              dueToday.length ? `${dueToday.length} due today` : "",
-              overdue.length ? `${overdue.length} overdue` : "",
-              waitingDue.length ? `${waitingDue.length} follow-up` : "",
-              userInbox.length ? `${userInbox.length} clarify` : "",
-            ].filter(Boolean);
-            const body = bodyParts.length
-              ? `Today: ${bodyParts.join(" · ")}.${first ? ` Start with “${first}”.` : ""}`
-              : "Nothing urgent is pressing this morning. Choose one meaningful thing to move forward.";
-
-            const channels = Array.isArray(settings.reminderChannels)
-              ? settings.reminderChannels
-              : ["in_app", "push"];
-            let sent = 0;
-            if (channels.includes("in_app")) {
-              attempted++;
-              sent += await sendInAppNotification(supabase, row.user_id, {
-                itemId: null,
-                type: "briefing",
-                title: "Your NANTI briefing",
-                body,
-                dedupeKey: `briefing:${today}`,
-              });
-            }
-            if (!isolated && channels.includes("push")) {
-              attempted++;
-              sent += await sendPushNotification(supabase, row.user_id, {
-                title: "Your NANTI briefing",
-                body,
-                tag: `nanti-briefing-${today}`,
-                data: { url: "/app/today" },
-              });
-            }
-            if (!isolated && WHATSAPP_LAUNCH_ENABLED && channels.includes("whatsapp")) {
-              attempted++;
-              sent += await sendWhatsAppNotification(supabase, row.user_id, body);
-            }
-            // The briefing window spans two 5-minute scheduler runs; email only on the first.
-            if (!isolated && channels.includes("email") && isFirstBriefingRun(settings, now)) {
-              attempted++;
-              sent += await sendEmailNotification(supabase, row.user_id, {
-                subject: "Your NANTI briefing",
-                body,
-                path: "/app/today",
-              });
-            }
-            if (sent > 0) {
-              briefingsSent++;
-              processed++;
-            }
-          }
-
-          for (const task of tasks || []) {
-            const settings = settingsByUser.get(task.user_id) || {};
-            if (isQuietHours(settings, now)) continue;
-            if (!isReminderDue(task, now)) continue;
-
-            const intensity = task.reminder_intensity || "normal";
-            const minHours = intensity === "persistent" ? 2 : intensity === "gentle" ? 24 : 8;
-            if (task.last_reminded_at) {
-              const elapsed = (now.getTime() - new Date(task.last_reminded_at).getTime()) / 3_600_000;
-              if (elapsed < minHours) continue;
-            }
-
-            const channels =
-              Array.isArray(task.reminder_channels) && task.reminder_channels.length
-                ? task.reminder_channels
-                : Array.isArray(settings.reminderChannels)
-                  ? settings.reminderChannels
-                  : ["push", "in_app"];
-
-            const dueDay = task.due_date ? String(task.due_date).slice(0, 10) : "";
-            const today = jakartaDate(now);
-            const overdue = Boolean(dueDay && dueDay < today);
-            const title = overdue ? "Tugas terlambat" : "Pengingat NANTI";
-            const semantic =
-              task.semantic_context && typeof task.semantic_context === "object"
-                ? (task.semantic_context as Record<string, any>)
-                : {};
-            const reminderBody =
-              (typeof semantic?.reminder?.message === "string" && semantic.reminder.message.trim()) ||
-              [
-                task.title,
-                typeof semantic.where === "string" && semantic.where
-                  ? `di ${semantic.where}`
-                  : "",
-              ]
-                .filter(Boolean)
-                .join(" · ");
-            let sent = 0;
-
-            if (channels.includes("in_app")) {
-              attempted++;
-              const windowHours = Math.max(1, minHours);
-              const bucket = Math.floor(now.getTime() / (windowHours * 3_600_000));
-              sent += await sendInAppNotification(supabase, task.user_id, {
-                itemId: task.id,
-                type: overdue ? "task_overdue" : "task_due",
-                title,
-                body: reminderBody,
-                dedupeKey: `task:${task.id}:${bucket}`,
-              });
-            }
-            if (!isolated && channels.includes("push")) {
-              attempted++;
-              sent += await sendPushNotification(supabase, task.user_id, {
-                title,
-                body: reminderBody,
-                tag: `nanti-task-${task.id}`,
-                data: { itemId: task.id, url: "/app/today" },
-              });
-            }
-            if (!isolated && WHATSAPP_LAUNCH_ENABLED && channels.includes("whatsapp")) {
-              attempted++;
-              sent += await sendWhatsAppNotification(
-                supabase,
-                task.user_id,
-                `${title}: ${reminderBody}`,
-              );
-            }
-            if (!isolated && channels.includes("email")) {
-              attempted++;
-              sent += await sendEmailNotification(supabase, task.user_id, {
-                subject: `${title}: ${task.title}`,
-                body: reminderBody,
-                path: "/app/today",
-              });
-            }
-
-            if (sent > 0) {
-              await supabase
-                .from("tasks")
-                .update({
-                  last_reminded_at: now.toISOString(),
-                  reminder_count: (task.reminder_count || 0) + 1,
-                })
-                .eq("id", task.id)
-                .eq("user_id", task.user_id);
-              processed++;
-            }
-          }
-
-          for (const waiting of deliveryQueue) {
-            const settings = settingsByUser.get(waiting.user_id) || {};
-            if (isQuietHours(settings, now)) continue;
-            const channels = Array.isArray(settings.reminderChannels)
-              ? settings.reminderChannels
-              : ["push", "in_app"];
-            const who = waiting.person_name ? ` dari ${waiting.person_name}` : "";
-            const body = `Masih menunggu “${waiting.title}”${who}. Sudah waktunya follow up.`;
-            let sent = 0;
-
-            if (channels.includes("in_app")) {
-              attempted++;
-              const dayBucket = jakartaDate(now);
-              sent += await sendInAppNotification(supabase, waiting.user_id, {
-                itemId: waiting.id,
-                type: "waiting_followup",
-                title: "Waktunya follow up",
-                body,
-                dedupeKey: `waiting:${waiting.id}:${dayBucket}`,
-              });
-            }
-            if (!isolated && channels.includes("push")) {
-              attempted++;
-              sent += await sendPushNotification(supabase, waiting.user_id, {
-                title: "Waktunya follow up",
-                body,
-                tag: `nanti-waiting-${waiting.id}`,
-                data: { itemId: waiting.id, url: "/app/waiting" },
-              });
-            }
-            if (!isolated && WHATSAPP_LAUNCH_ENABLED && channels.includes("whatsapp")) {
-              attempted++;
-              sent += await sendWhatsAppNotification(supabase, waiting.user_id, body);
-            }
-            if (!isolated && channels.includes("email")) {
-              attempted++;
-              sent += await sendEmailNotification(supabase, waiting.user_id, {
-                subject: "Waktunya follow up",
-                body,
-                path: "/app/waiting",
-              });
-            }
-
-            if (sent > 0) {
-              await supabase
-                .from("waiting_items")
-                .update({
-                  next_delivery_at: new Date(now.getTime() + 24 * 60 * 60 * 1000).toISOString(),
-                  updated_at: now.toISOString(),
-                })
-                .eq("id", waiting.id)
-                .eq("user_id", waiting.user_id)
-                .eq("follow_up_version", waiting.follow_up_version);
-              processed++;
-            }
-          }
-
-          return json({
-            processed,
-            invoiceFailures,
-            attempted,
-            taskCandidates: tasks?.length || 0,
-            waitingCandidates: waitingItems?.length || 0,
-            briefingsSent,
-            timestamp: now.toISOString(),
-          });
+          return await runReminderTick(supabase, now, dryRun, isolated, sendWhatsAppNotification);
         } catch (error) {
           console.error("Reminder check error:", error);
           return json({ error: "Internal error" }, 500);
@@ -390,6 +65,361 @@ export const Route = createFileRoute("/api/cron/check-reminders")({
     },
   },
 });
+
+async function runReminderTick(
+  supabase: ReturnType<typeof createClient<any>>,
+  now: Date,
+  dryRun: boolean,
+  isolated: boolean,
+  deliverWhatsApp: typeof sendWhatsAppNotification,
+) {
+  const [
+    { data: tasks, error: taskError },
+    { data: waitingItems, error: waitingError },
+    { data: settingsRows, error: settingsError },
+    { data: briefingTasks, error: briefingTaskError },
+    { data: briefingWaiting, error: briefingWaitingError },
+    { data: briefingInbox, error: briefingInboxError },
+  ] = await Promise.all([
+    supabase
+      .from("tasks")
+      .select("id,user_id,title,due_date,time,reminder_time,reminder_channels,reminder_intensity,last_reminded_at,reminder_count,semantic_context")
+      .eq("status", "pending")
+      .eq("reminder_enabled", true),
+    supabase
+      .from("waiting_items")
+      .select("id,user_id,title,person_name,follow_up_at,follow_up_count,follow_up_version,workflow:semantic_context->>workflow,approved_range:semantic_context->approvedClientRange")
+      .eq("status", "waiting")
+      .eq("auto_follow_up_enabled", true)
+      .not("follow_up_at", "is", null)
+      .is("draft_version", null)
+      .or(`next_delivery_at.is.null,next_delivery_at.lte.${now.toISOString()}`)
+      .lte("follow_up_at", now.toISOString()),
+    supabase.from("user_settings").select("user_id,settings"),
+    supabase
+      .from("tasks")
+      .select("id,user_id,title,due_date,priority")
+      .eq("status", "pending"),
+    supabase
+      .from("waiting_items")
+      .select("id,user_id,title,follow_up_at,status")
+      .in("status", ["waiting", "snoozed"]),
+    supabase
+      .from("inbox_items")
+      .select("id,user_id,title")
+      .eq("status", "pending"),
+  ]);
+
+  if (taskError) throw taskError;
+  if (waitingError) throw waitingError;
+  if (settingsError) throw settingsError;
+  if (briefingTaskError) throw briefingTaskError;
+  if (briefingWaitingError) throw briefingWaitingError;
+  if (briefingInboxError) throw briefingInboxError;
+
+  if (dryRun) {
+    return json({
+      ok: true,
+      dryRun: true,
+      taskCandidates: tasks?.length || 0,
+      waitingCandidates: waitingItems?.length || 0,
+      briefingWindows: (settingsRows || []).filter((row) =>
+        isBriefingWindow((row.settings || {}) as Record<string, unknown>, now),
+      ).length,
+      timestamp: now.toISOString(),
+    });
+  }
+
+  const settingsByUser = new Map(
+    (settingsRows || []).map((row) => [row.user_id, (row.settings || {}) as Record<string, unknown>]),
+  );
+
+  let processed = 0;
+  let attempted = 0;
+  let briefingsSent = 0;
+
+  let invoiceFailures = 0;
+  const deliveryQueue = [];
+  for (const waiting of waitingItems || []) {
+    if (waiting.workflow !== invoiceWorkflow) {
+      deliveryQueue.push(waiting);
+      continue;
+    }
+    try {
+      const created = await prepareInvoice(waiting, now, async (args) => {
+        const { data, error } = await supabase.rpc("prepare_invoice_review", args);
+        if (error) throw error;
+        return data === true;
+      });
+      if (created) processed++;
+    } catch {
+      invoiceFailures++;
+      console.error("Invoice review failed. The pending occurrence remains eligible for retry.");
+    }
+  }
+
+  const today = jakartaDate(now);
+  for (const row of settingsRows || []) {
+    const settings = (row.settings || {}) as Record<string, unknown>;
+    const notificationPrefs =
+      settings.notifications && typeof settings.notifications === "object"
+        ? (settings.notifications as Record<string, unknown>)
+        : {};
+    if (notificationPrefs["Briefing harian"] === false) continue;
+    if (!isBriefingWindow(settings, now) || isQuietHours(settings, now)) continue;
+
+    const userTasks = (briefingTasks || []).filter((task) => task.user_id === row.user_id);
+    const userWaiting = (briefingWaiting || []).filter(
+      (item) => item.user_id === row.user_id,
+    );
+    const userInbox = (briefingInbox || []).filter((item) => item.user_id === row.user_id);
+    const overdue = userTasks.filter(
+      (task) => task.due_date && String(task.due_date).slice(0, 10) < today,
+    );
+    const dueToday = userTasks.filter(
+      (task) => task.due_date && String(task.due_date).slice(0, 10) === today,
+    );
+    const waitingDue = userWaiting.filter(
+      (item) => item.follow_up_at && new Date(item.follow_up_at).getTime() <= now.getTime(),
+    );
+    const ordered = [...userTasks].sort((a, b) => {
+      const aDay = a.due_date ? String(a.due_date).slice(0, 10) : "9999-12-31";
+      const bDay = b.due_date ? String(b.due_date).slice(0, 10) : "9999-12-31";
+      if (aDay !== bDay) return aDay.localeCompare(bDay);
+      const rank = (priority: string | null) =>
+        priority === "urgent" ? 4 : priority === "high" ? 3 : priority === "medium" ? 2 : 1;
+      return rank(b.priority) - rank(a.priority);
+    });
+    const first = ordered[0]?.title;
+    const bodyParts = [
+      dueToday.length ? `${dueToday.length} due today` : "",
+      overdue.length ? `${overdue.length} overdue` : "",
+      waitingDue.length ? `${waitingDue.length} follow-up` : "",
+      userInbox.length ? `${userInbox.length} clarify` : "",
+    ].filter(Boolean);
+    const body = bodyParts.length
+      ? `Today: ${bodyParts.join(" · ")}.${first ? ` Start with “${first}”.` : ""}`
+      : "Nothing urgent is pressing this morning. Choose one meaningful thing to move forward.";
+
+    const channels = Array.isArray(settings.reminderChannels)
+      ? settings.reminderChannels
+      : ["in_app", "push"];
+    let sent = 0;
+    if (channels.includes("in_app")) {
+      attempted++;
+      sent += await sendInAppNotification(supabase, row.user_id, {
+        itemId: null,
+        type: "briefing",
+        title: "Your NANTI briefing",
+        body,
+        dedupeKey: `briefing:${today}`,
+      });
+    }
+    if (!isolated && channels.includes("push")) {
+      attempted++;
+      sent += await sendPushNotification(supabase, row.user_id, {
+        title: "Your NANTI briefing",
+        body,
+        tag: `nanti-briefing-${today}`,
+        data: { url: "/app/today" },
+      });
+    }
+    if (!isolated && WHATSAPP_LAUNCH_ENABLED && channels.includes("whatsapp")) {
+      attempted++;
+      sent += await deliverWhatsApp(supabase, row.user_id, body);
+    }
+    // The briefing window spans two 5-minute scheduler runs; email only on the first.
+    if (!isolated && channels.includes("email") && isFirstBriefingRun(settings, now)) {
+      attempted++;
+      sent += await sendEmailNotification(supabase, row.user_id, {
+        subject: "Your NANTI briefing",
+        body,
+        path: "/app/today",
+      });
+    }
+    if (sent > 0) {
+      briefingsSent++;
+      processed++;
+    }
+  }
+
+  for (const task of tasks || []) {
+    const settings = settingsByUser.get(task.user_id) || {};
+    if (isQuietHours(settings, now)) continue;
+    if (!isReminderDue(task, now)) continue;
+
+    const intensity = task.reminder_intensity || "normal";
+    const minHours = intensity === "persistent" ? 2 : intensity === "gentle" ? 24 : 8;
+    if (task.last_reminded_at) {
+      const elapsed = (now.getTime() - new Date(task.last_reminded_at).getTime()) / 3_600_000;
+      if (elapsed < minHours) continue;
+    }
+
+    const channels =
+      Array.isArray(task.reminder_channels) && task.reminder_channels.length
+        ? task.reminder_channels
+        : Array.isArray(settings.reminderChannels)
+          ? settings.reminderChannels
+          : ["push", "in_app"];
+
+    const dueDay = task.due_date ? String(task.due_date).slice(0, 10) : "";
+    const today = jakartaDate(now);
+    const overdue = Boolean(dueDay && dueDay < today);
+    const title = overdue ? "Tugas terlambat" : "Pengingat NANTI";
+    const semantic =
+      task.semantic_context && typeof task.semantic_context === "object"
+        ? (task.semantic_context as Record<string, any>)
+        : {};
+    const reminderBody =
+      (typeof semantic?.reminder?.message === "string" && semantic.reminder.message.trim()) ||
+      [
+        task.title,
+        typeof semantic.where === "string" && semantic.where
+          ? `di ${semantic.where}`
+          : "",
+      ]
+        .filter(Boolean)
+        .join(" · ");
+    if (!channels.length || (isolated && !channels.includes("in_app"))) continue;
+
+    // Reserve the cooldown only if the selected occurrence is still pending and unchanged.
+    const reservedAt = now.toISOString();
+    let claim = supabase
+      .from("tasks")
+      .update({ last_reminded_at: reservedAt })
+      .eq("id", task.id)
+      .eq("user_id", task.user_id)
+      .eq("status", "pending")
+      .eq("reminder_enabled", true);
+    for (const field of ["last_reminded_at", "reminder_time", "due_date", "time"] as const) {
+      const value = task[field];
+      claim = value == null ? claim.is(field, null) : claim.eq(field, value);
+    }
+    const { data: reserved, error: claimError } = await claim.select("id").maybeSingle();
+    if (claimError) throw claimError;
+    if (!reserved) continue;
+
+    let sent = 0;
+    try {
+      if (channels.includes("in_app")) {
+        attempted++;
+        const windowHours = Math.max(1, minHours);
+        const bucket = Math.floor(now.getTime() / (windowHours * 3_600_000));
+        sent += await sendInAppNotification(supabase, task.user_id, {
+          itemId: task.id,
+          type: overdue ? "task_overdue" : "task_due",
+          title,
+          body: reminderBody,
+          dedupeKey: `task:${task.id}:${bucket}`,
+        });
+      }
+      if (!isolated && channels.includes("push")) {
+        attempted++;
+        sent += await sendPushNotification(supabase, task.user_id, {
+          title,
+          body: reminderBody,
+          tag: `nanti-task-${task.id}`,
+          data: { itemId: task.id, url: "/app/today" },
+        });
+      }
+      if (!isolated && WHATSAPP_LAUNCH_ENABLED && channels.includes("whatsapp")) {
+        attempted++;
+        sent += await deliverWhatsApp(
+          supabase,
+          task.user_id,
+          `${title}: ${reminderBody}`,
+        );
+      }
+      if (!isolated && channels.includes("email")) {
+        attempted++;
+        sent += await sendEmailNotification(supabase, task.user_id, {
+          subject: `${title}: ${task.title}`,
+          body: reminderBody,
+          path: "/app/today",
+        });
+      }
+    } finally {
+      // Release a failed attempt, but keep the cooldown after any successful channel.
+      const { error: finishError } = await supabase
+        .from("tasks")
+        .update(sent > 0
+          ? { reminder_count: (task.reminder_count || 0) + 1 }
+          : { last_reminded_at: task.last_reminded_at ?? null })
+        .eq("id", task.id)
+        .eq("user_id", task.user_id)
+        .eq("last_reminded_at", reservedAt);
+      if (finishError) throw finishError;
+    }
+    if (sent > 0) processed++;
+  }
+
+  for (const waiting of deliveryQueue) {
+    const settings = settingsByUser.get(waiting.user_id) || {};
+    if (isQuietHours(settings, now)) continue;
+    const channels = Array.isArray(settings.reminderChannels)
+      ? settings.reminderChannels
+      : ["push", "in_app"];
+    const who = waiting.person_name ? ` dari ${waiting.person_name}` : "";
+    const body = `Masih menunggu “${waiting.title}”${who}. Sudah waktunya follow up.`;
+    let sent = 0;
+
+    if (channels.includes("in_app")) {
+      attempted++;
+      const dayBucket = jakartaDate(now);
+      sent += await sendInAppNotification(supabase, waiting.user_id, {
+        itemId: waiting.id,
+        type: "waiting_followup",
+        title: "Waktunya follow up",
+        body,
+        dedupeKey: `waiting:${waiting.id}:${dayBucket}`,
+      });
+    }
+    if (!isolated && channels.includes("push")) {
+      attempted++;
+      sent += await sendPushNotification(supabase, waiting.user_id, {
+        title: "Waktunya follow up",
+        body,
+        tag: `nanti-waiting-${waiting.id}`,
+        data: { itemId: waiting.id, url: "/app/waiting" },
+      });
+    }
+    if (!isolated && WHATSAPP_LAUNCH_ENABLED && channels.includes("whatsapp")) {
+      attempted++;
+      sent += await deliverWhatsApp(supabase, waiting.user_id, body);
+    }
+    if (!isolated && channels.includes("email")) {
+      attempted++;
+      sent += await sendEmailNotification(supabase, waiting.user_id, {
+        subject: "Waktunya follow up",
+        body,
+        path: "/app/waiting",
+      });
+    }
+
+    if (sent > 0) {
+      await supabase
+        .from("waiting_items")
+        .update({
+          next_delivery_at: new Date(now.getTime() + 24 * 60 * 60 * 1000).toISOString(),
+          updated_at: now.toISOString(),
+        })
+        .eq("id", waiting.id)
+        .eq("user_id", waiting.user_id)
+        .eq("follow_up_version", waiting.follow_up_version);
+      processed++;
+    }
+  }
+
+  return json({
+    processed,
+    invoiceFailures,
+    attempted,
+    taskCandidates: tasks?.length || 0,
+    waitingCandidates: waitingItems?.length || 0,
+    briefingsSent,
+    timestamp: now.toISOString(),
+  });
+}
 
 async function isAuthorized(
   request: Request,

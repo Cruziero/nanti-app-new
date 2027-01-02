@@ -38,6 +38,9 @@ export const Route = createFileRoute("/api/webhooks/whatsapp")({
       },
 
       POST: async ({ request }) => {
+        // Private transport is offline-only. Never fall through to Meta or the account DB.
+        const provider = process.env["WHATSAPP_PROVIDER"];
+        if (provider !== undefined && provider !== "meta") return new Response(null, { status: 403 });
         const rawBody = await request.text();
         const appSecret = process.env.WHATSAPP_APP_SECRET;
         if (!appSecret) {
@@ -257,10 +260,15 @@ async function enableWhatsAppReminderChannel(
   if (upsertError) throw upsertError;
 }
 
-async function handleMessage(message: IncomingMessage) {
+async function handleMessage(
+  message: IncomingMessage,
+  client = adminClient,
+  reply = sendText,
+  extract = extractItems,
+) {
   if (!message.id || !message.from) return;
 
-  const supabase = adminClient();
+  const supabase = client();
   const phone = normalizePhone(message.from);
   const content = messageContent(message);
 
@@ -278,7 +286,7 @@ async function handleMessage(message: IncomingMessage) {
     if (error) throw error;
 
     if (!link) {
-      await sendText(message.from, "Kode link NANTI tidak valid atau sudah kedaluwarsa. Buat kode baru dari Settings.");
+      await reply(message.from, "Kode link NANTI tidak valid atau sudah kedaluwarsa. Buat kode baru dari Settings.");
       return;
     }
 
@@ -290,7 +298,7 @@ async function handleMessage(message: IncomingMessage) {
       .maybeSingle();
     if (phoneOwnerError) throw phoneOwnerError;
     if (phoneOwner && phoneOwner.user_id !== link.user_id) {
-      await sendText(
+      await reply(
         message.from,
         "Nomor WhatsApp ini sudah terhubung ke akun NANTI lain. Putuskan koneksi lama dulu.",
       );
@@ -319,7 +327,7 @@ async function handleMessage(message: IncomingMessage) {
       source: "whatsapp",
       properties: {},
     });
-    await sendText(
+    await reply(
       message.from,
       "NANTI sudah terhubung. Mulai sekarang kirim atau forward hal penting ke sini. Saya akan bantu mengingatnya.",
     );
@@ -335,16 +343,15 @@ async function handleMessage(message: IncomingMessage) {
   if (linkError) throw linkError;
   if (!link) {
     // Do not retain unlinked conversation content.
-    await sendText(message.from, 'Nomor ini belum terhubung ke NANTI. Buka Settings → WhatsApp, lalu kirim "LINK KODE".');
+    await reply(message.from, 'Nomor ini belum terhubung ke NANTI. Buka Settings → WhatsApp, lalu kirim "LINK KODE".');
     return;
   }
 
   const claimed = await claimInboundMessage(supabase, link.user_id, message, content);
   if (!claimed) return; // Already processed, or another delivery is actively processing it.
 
-  const reminderChannels = await reminderChannelsFor(supabase, link.user_id);
-
   try {
+    const reminderChannels = await reminderChannelsFor(supabase, link.user_id);
     if (link.pending_inbox_id && message.type === "text" && content) {
       const resolved = await resolvePendingClarification(
         supabase,
@@ -356,14 +363,14 @@ async function handleMessage(message: IncomingMessage) {
       if (resolved) {
         await clearPendingClarification(supabase, link.user_id);
         await updateMessageStatus(supabase, message.id, "processed");
-        await sendText(message.from, resolved);
+        await reply(message.from, resolved);
         return;
       }
     }
 
     if (message.type !== "text" || !content) {
       await updateMessageStatus(supabase, message.id, "ignored");
-      await sendText(message.from, "Untuk sekarang, kirim atau forward teks ke NANTI. Dukungan gambar dan dokumen akan menyusul.");
+      await reply(message.from, "Untuk sekarang, kirim atau forward teks ke NANTI. Dukungan gambar dan dokumen akan menyusul.");
       return;
     }
 
@@ -435,7 +442,7 @@ async function handleMessage(message: IncomingMessage) {
       }
 
       await updateMessageStatus(supabase, message.id, "processed");
-      await sendText(
+      await reply(
         message.from,
         `Siap. Saya ingat “${teaching.pattern}” sebagai “${teaching.meaning}”.`,
       );
@@ -462,7 +469,7 @@ async function handleMessage(message: IncomingMessage) {
       loadLanguageLearningPrompt(supabase, link.user_id),
       loadEntityRoutinePrompt(supabase, link.user_id),
     ]);
-    const extraction = await extractItems(
+    const extraction = await extract(
       content,
       "WhatsApp",
       [learning, entityRoutineMemory].filter(Boolean).join("\n\n"),
@@ -510,17 +517,17 @@ async function handleMessage(message: IncomingMessage) {
     await updateMessageStatus(supabase, message.id, "processed");
 
     if (!created.length) {
-      await sendText(message.from, "Saya belum melihat hal yang perlu dijadikan tugas dari pesan itu.");
+      await reply(message.from, "Saya belum melihat hal yang perlu dijadikan tugas dari pesan itu.");
       return;
     }
     if (clarification) {
-      await sendText(message.from, `Saya menangkap sesuatu yang penting. ${clarification.question}`);
+      await reply(message.from, `Saya menangkap sesuatu yang penting. ${clarification.question}`);
       return;
     }
 
     const first = created[0];
     const suffix = created.length > 1 ? ` (+${created.length - 1} lainnya)` : "";
-    await sendText(
+    await reply(
       message.from,
       `✓ Tersimpan: ${first?.title || "hal penting"}${suffix}. Saya akan mengingatnya untukmu.`,
     );
@@ -558,7 +565,7 @@ async function claimInboundMessage(
       if (Date.now() - updatedAt < 5 * 60_000) return false;
     }
 
-    const { error } = await supabase
+    const { data: claimed, error } = await supabase
       .from("whatsapp_messages")
       .update({
         status: "processing",
@@ -568,9 +575,13 @@ async function claimInboundMessage(
         updated_at: new Date().toISOString(),
       })
       .eq("id", existing.id)
-      .eq("user_id", userId);
+      .eq("user_id", userId)
+      .eq("status", existing.status)
+      .eq("updated_at", existing.updated_at)
+      .select("id")
+      .maybeSingle();
     if (error) throw error;
-    return true;
+    return Boolean(claimed);
   }
 
   const { error } = await supabase.from("whatsapp_messages").insert({
@@ -586,6 +597,18 @@ async function claimInboundMessage(
     raw_payload: message,
     updated_at: new Date().toISOString(),
   });
+  // Two first deliveries can both observe no row. Only acknowledge a verified duplicate.
+  if (error?.code === "23505") {
+    const { data: winner, error: lookupError } = await supabase
+      .from("whatsapp_messages")
+      .select("user_id,status")
+      .eq("external_message_id", message.id)
+      .maybeSingle();
+    if (lookupError) throw lookupError;
+    if (winner?.user_id === userId && ["processing", "processed", "ignored"].includes(winner.status)) {
+      return false;
+    }
+  }
   if (error) throw error;
   return true;
 }
