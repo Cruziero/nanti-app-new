@@ -78,17 +78,28 @@ async function fixture(db) {
       id: r.id,
     }));
   let failSettings = false;
+  // Force both workers to read the same snapshot before either writes.
+  let barrier;
+  let beforeClaim;
+  function pairReads(kind, column) {
+    const { promise, resolve } = Promise.withResolvers();
+    barrier = { kind, column, promise, resolve, count: 0 };
+  }
   function from(kind) {
     const filters = [];
+    const predicates = [];
+    let columns;
     let op = "get",
       value,
       keys;
     const builder = {
-      select() {
+      select(fields) {
+        columns = fields;
         return this;
       },
       eq(k, v) {
-        filters.push((r) => r[k] === v);
+        filters.push((r) => (r[k] ?? null) === v);
+        predicates.push([k, v]);
         return this;
       },
       gt(k, v) {
@@ -104,7 +115,8 @@ async function fixture(db) {
         assert.equal(kind, "waiting_items");
         return this;
       },
-      is() {
+      is(k, v) {
+        if (kind === "tasks") return this.eq(k, v);
         assert.equal(kind, "waiting_items");
         return this;
       },
@@ -153,15 +165,57 @@ async function fixture(db) {
       }
       const all = await rows(kind);
       let data = all.filter((r) => filters.every((f) => f(r)));
+      if (op === "get" && barrier?.kind === kind && columns?.includes(barrier.column)) {
+        const pair = barrier;
+        if (++pair.count === 2) {
+          barrier = undefined;
+          pair.resolve();
+        }
+        await pair.promise;
+      }
+      if (op === "update") {
+        if (kind === "tasks" && beforeClaim) {
+          const change = beforeClaim;
+          beforeClaim = undefined;
+          await change();
+        }
+        // Evaluate the filter and write in one SQL statement, including NULL timestamps.
+        const args = [JSON.stringify(value), kind];
+        const where = predicates.map(([key, v]) => {
+          if (key === "id") return "id=$" + args.push(v);
+          const k = args.push(key),
+            val = args.push(v === null ? null : JSON.stringify(v));
+          return (
+            "nullif(doc -> $" +
+            k +
+            "::text, 'null'::jsonb) is not distinct from $" +
+            val +
+            "::jsonb"
+          );
+        });
+        assert.ok(where.length);
+        const result = await db.query(
+          "update records set doc=doc || $1::jsonb where kind=$2 and " +
+            where.join(" and ") +
+            " returning id",
+          args,
+        );
+        return { data: result.rows, error: null };
+      }
       if (op === "upsert") data = all.filter((r) => keys.every((k) => r[k] === value[k]));
       if (op === "insert" || (op === "upsert" && !data.length)) {
-        const {
-          rows: [row],
-        } = await db.query("insert into records(kind,doc) values ($1,$2) returning id", [
-          kind,
-          JSON.stringify(value),
-        ]);
-        data = [{ ...value, id: row.id }];
+        try {
+          const {
+            rows: [row],
+          } = await db.query("insert into records(kind,doc) values ($1,$2) returning id", [
+            kind,
+            JSON.stringify(value),
+          ]);
+          data = [{ ...value, id: row.id }];
+        } catch (error) {
+          if (error.code !== "23505") throw error;
+          return { data: [], error };
+        }
       } else if (op !== "get") {
         for (const row of data)
           await db.query("update records set doc=doc || $1::jsonb where id=$2", [
@@ -176,13 +230,17 @@ async function fixture(db) {
   return {
     from,
     rows,
+    pairReads,
+    beforeTaskClaim(change) {
+      beforeClaim = change;
+    },
     failOnce() {
       failSettings = true;
     },
   };
 }
 
-test("private link, retry after failed settings read, replay, corrected WIB tick", async (t) => {
+test("private link, concurrent claims and retries, concurrent WIB ticks and stale schedule", async (t) => {
   const receive = require("./private-envelope.cjs");
   const db = new PGlite();
   t.after(() => db.close());
@@ -191,7 +249,17 @@ test("private link, retry after failed settings read, replay, corrected WIB tick
     .from("whatsapp_user_links")
     .insert({ user_id: "A", link_code: "SYN123", link_expires_at: new Clock(due).toISOString() });
   await store.from("user_settings").insert({ user_id: "A", settings: { reminderChannels: [] } });
-  const { handleMessage } = load(webhook, "exports.handleMessage=handleMessage");
+  const { handleMessage, claimInboundMessage } = load(
+    webhook,
+    "exports.handleMessage=handleMessage;exports.claimInboundMessage=claimInboundMessage",
+  );
+  const first = { id: "synthetic-first", from: phone, type: "text" };
+  store.pairReads("whatsapp_messages", "updated_at");
+  const claims = await Promise.all(
+    [1, 2].map(() => claimInboundMessage(store, "A", first, "synthetic")),
+  );
+  assert.deepEqual(claims.sort(), [false, true]);
+  await assert.rejects(claimInboundMessage(store, "B", first, "synthetic"), /another user/);
   const { runReminderTick } = load(
     "routes/api/cron/check-reminders.tsx",
     "exports.runReminderTick=runReminderTick",
@@ -271,7 +339,10 @@ test("private link, retry after failed settings read, replay, corrected WIB tick
       .status;
   assert.equal(await status(), "failed");
   assert.equal(models, 0);
-  assert.equal(await post("task", prompt), 204);
+  store.pairReads("whatsapp_messages", "updated_at");
+  const retries = await Promise.all([post("task", prompt), post("task", prompt)]);
+
+  assert.deepEqual(retries, [204, 204]);
   assert.equal(await status(), "processed");
   assert.equal(await post("task", prompt), 204);
   assert.equal(models, 1);
@@ -293,9 +364,43 @@ test("private link, retry after failed settings read, replay, corrected WIB tick
     [due + 120000, 0],
   ]) {
     now = time;
+    if (time === due) {
+      await assert.rejects(
+        runReminderTick(store, new Clock(), false, false, async () => {
+          throw Error("fake sender unavailable");
+        }),
+        /fake sender unavailable/,
+      );
+      assert.equal((await store.rows("tasks"))[0].last_reminded_at, null);
+      store.pairReads("tasks", "reminder_time");
+      const ticks = await Promise.all(
+        [1, 2].map(
+          async () =>
+            (await (await runReminderTick(store, new Clock(), false, false, sender)).json())
+              .processed,
+        ),
+      );
+      assert.deepEqual(ticks.sort(), [0, 1]);
+      continue;
+    }
     const result = await runReminderTick(store, new Clock(), false, false, sender);
     assert.equal((await result.json()).processed, count);
   }
+  assert.equal((await store.rows("tasks"))[0].reminder_count, 1);
+  // A subsequent eligible tick reads an old schedule before the owner corrects it.
+  now = due + 20 * 3600000;
+  store.beforeTaskClaim(async () => {
+    await store
+      .from("tasks")
+      .update({ reminder_time: new Clock(now + 3600000).toISOString() })
+      .eq("id", tasks[0].id);
+  });
+  const stale = await runReminderTick(store, new Clock(), false, false, sender);
+  assert.equal((await stale.json()).processed, 0);
+  assert.equal(
+    (await store.rows("tasks"))[0].reminder_time,
+    new Clock(now + 3600000).toISOString(),
+  );
   assert.equal(deliveries.length, 1);
   assert.equal(deliveries[0].owner, "A");
   assert.match(deliveries[0].body, /Kirim invoice/);

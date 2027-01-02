@@ -517,7 +517,15 @@ test("preview captures only in-app briefing and task, production retains URL pre
                 },
               ]);
             if (table === "tasks") {
-              if (options.method === "PATCH") return new Response(null, { status: 204 });
+              if (options.method === "PATCH") {
+                const params = new URL(input).searchParams;
+                if (params.has("select")) {
+                  assert.equal(params.get("last_reminded_at"), "is.null");
+                  assert.equal(params.get("reminder_time"), "eq." + now.toISOString());
+                  return Response.json([{ id: "T" }]);
+                }
+                return new Response(null, { status: 204 });
+              }
               return Response.json([
                 {
                   id: "T",

@@ -565,7 +565,7 @@ async function claimInboundMessage(
       if (Date.now() - updatedAt < 5 * 60_000) return false;
     }
 
-    const { error } = await supabase
+    const { data: claimed, error } = await supabase
       .from("whatsapp_messages")
       .update({
         status: "processing",
@@ -575,9 +575,13 @@ async function claimInboundMessage(
         updated_at: new Date().toISOString(),
       })
       .eq("id", existing.id)
-      .eq("user_id", userId);
+      .eq("user_id", userId)
+      .eq("status", existing.status)
+      .eq("updated_at", existing.updated_at)
+      .select("id")
+      .maybeSingle();
     if (error) throw error;
-    return true;
+    return Boolean(claimed);
   }
 
   const { error } = await supabase.from("whatsapp_messages").insert({
@@ -593,6 +597,18 @@ async function claimInboundMessage(
     raw_payload: message,
     updated_at: new Date().toISOString(),
   });
+  // Two first deliveries can both observe no row. Only acknowledge a verified duplicate.
+  if (error?.code === "23505") {
+    const { data: winner, error: lookupError } = await supabase
+      .from("whatsapp_messages")
+      .select("user_id,status")
+      .eq("external_message_id", message.id)
+      .maybeSingle();
+    if (lookupError) throw lookupError;
+    if (winner?.user_id === userId && ["processing", "processed", "ignored"].includes(winner.status)) {
+      return false;
+    }
+  }
   if (error) throw error;
   return true;
 }

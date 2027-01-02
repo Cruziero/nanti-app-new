@@ -280,57 +280,77 @@ async function runReminderTick(
       ]
         .filter(Boolean)
         .join(" · ");
+    if (!channels.length || (isolated && !channels.includes("in_app"))) continue;
+
+    // Reserve the cooldown only if the selected occurrence is still pending and unchanged.
+    const reservedAt = now.toISOString();
+    let claim = supabase
+      .from("tasks")
+      .update({ last_reminded_at: reservedAt })
+      .eq("id", task.id)
+      .eq("user_id", task.user_id)
+      .eq("status", "pending")
+      .eq("reminder_enabled", true);
+    for (const field of ["last_reminded_at", "reminder_time", "due_date", "time"] as const) {
+      const value = task[field];
+      claim = value == null ? claim.is(field, null) : claim.eq(field, value);
+    }
+    const { data: reserved, error: claimError } = await claim.select("id").maybeSingle();
+    if (claimError) throw claimError;
+    if (!reserved) continue;
+
     let sent = 0;
-
-    if (channels.includes("in_app")) {
-      attempted++;
-      const windowHours = Math.max(1, minHours);
-      const bucket = Math.floor(now.getTime() / (windowHours * 3_600_000));
-      sent += await sendInAppNotification(supabase, task.user_id, {
-        itemId: task.id,
-        type: overdue ? "task_overdue" : "task_due",
-        title,
-        body: reminderBody,
-        dedupeKey: `task:${task.id}:${bucket}`,
-      });
-    }
-    if (!isolated && channels.includes("push")) {
-      attempted++;
-      sent += await sendPushNotification(supabase, task.user_id, {
-        title,
-        body: reminderBody,
-        tag: `nanti-task-${task.id}`,
-        data: { itemId: task.id, url: "/app/today" },
-      });
-    }
-    if (!isolated && WHATSAPP_LAUNCH_ENABLED && channels.includes("whatsapp")) {
-      attempted++;
-      sent += await deliverWhatsApp(
-        supabase,
-        task.user_id,
-        `${title}: ${reminderBody}`,
-      );
-    }
-    if (!isolated && channels.includes("email")) {
-      attempted++;
-      sent += await sendEmailNotification(supabase, task.user_id, {
-        subject: `${title}: ${task.title}`,
-        body: reminderBody,
-        path: "/app/today",
-      });
-    }
-
-    if (sent > 0) {
-      await supabase
+    try {
+      if (channels.includes("in_app")) {
+        attempted++;
+        const windowHours = Math.max(1, minHours);
+        const bucket = Math.floor(now.getTime() / (windowHours * 3_600_000));
+        sent += await sendInAppNotification(supabase, task.user_id, {
+          itemId: task.id,
+          type: overdue ? "task_overdue" : "task_due",
+          title,
+          body: reminderBody,
+          dedupeKey: `task:${task.id}:${bucket}`,
+        });
+      }
+      if (!isolated && channels.includes("push")) {
+        attempted++;
+        sent += await sendPushNotification(supabase, task.user_id, {
+          title,
+          body: reminderBody,
+          tag: `nanti-task-${task.id}`,
+          data: { itemId: task.id, url: "/app/today" },
+        });
+      }
+      if (!isolated && WHATSAPP_LAUNCH_ENABLED && channels.includes("whatsapp")) {
+        attempted++;
+        sent += await deliverWhatsApp(
+          supabase,
+          task.user_id,
+          `${title}: ${reminderBody}`,
+        );
+      }
+      if (!isolated && channels.includes("email")) {
+        attempted++;
+        sent += await sendEmailNotification(supabase, task.user_id, {
+          subject: `${title}: ${task.title}`,
+          body: reminderBody,
+          path: "/app/today",
+        });
+      }
+    } finally {
+      // Release a failed attempt, but keep the cooldown after any successful channel.
+      const { error: finishError } = await supabase
         .from("tasks")
-        .update({
-          last_reminded_at: now.toISOString(),
-          reminder_count: (task.reminder_count || 0) + 1,
-        })
+        .update(sent > 0
+          ? { reminder_count: (task.reminder_count || 0) + 1 }
+          : { last_reminded_at: task.last_reminded_at ?? null })
         .eq("id", task.id)
-        .eq("user_id", task.user_id);
-      processed++;
+        .eq("user_id", task.user_id)
+        .eq("last_reminded_at", reservedAt);
+      if (finishError) throw finishError;
     }
+    if (sent > 0) processed++;
   }
 
   for (const waiting of deliveryQueue) {
